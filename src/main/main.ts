@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServices } from '../application/composition';
 import { openDemo, type DemoHandle } from '../application/demo/demoDatabase';
@@ -64,6 +64,40 @@ function makeHooks(): HostHooks {
       const options = { title: 'Choose where to save backups (for example a USB drive)', properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
       const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
       return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    async chooseBackupFile() {
+      const options = { title: 'Choose a backup file', properties: ['openFile'] as 'openFile'[], filters: [{ name: 'Blaze backup', extensions: ['blazebak'] }] };
+      const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    async chooseLogoFile() {
+      const options = { title: 'Choose your logo (PNG or JPEG, up to 300 KB)', properties: ['openFile'] as 'openFile'[], filters: [{ name: 'Picture', extensions: ['png', 'jpg', 'jpeg'] }] };
+      const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+      const path = r.canceled ? undefined : r.filePaths[0];
+      return path ? new Uint8Array(readFileSync(path)) : null;
+    },
+    async saveTextFile(defaultName, content) {
+      const options = { title: 'Save file', defaultPath: defaultName };
+      const pick = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      if (pick.canceled || !pick.filePath) return { saved: false };
+      writeFileSync(pick.filePath, content, 'utf8');
+      return { saved: true, path: pick.filePath };
+    },
+    async savePdf(html, fileName) {
+      const options = { title: 'Save as PDF', defaultPath: fileName, filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+      const pick = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      if (pick.canceled || !pick.filePath) return { saved: false };
+      writeFileSync(pick.filePath, await pdfFromHtml(html));
+      return { saved: true, path: pick.filePath };
+    },
+    restartApp() {
+      // closes the databases first; the program finishes a staged restore when it starts again
+      setTimeout(() => {
+        demo?.db.close();
+        realDb?.close();
+        app.relaunch();
+        app.exit(0);
+      }, 400);
     },
     async printInvoice(billId) {
       const s = host.activeServices();

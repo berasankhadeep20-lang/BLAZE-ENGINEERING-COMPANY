@@ -144,6 +144,12 @@ export class SettingsService {
     return readSettings(this.db);
   }
 
+  /** The logo as a data: URI (for showing it in the settings screen), or null. */
+  logo(token: string): string | null {
+    this.auth.authorize(token, 'settings.edit');
+    return readLogo(this.db);
+  }
+
   update(token: string, patch: SettingsPatch): AppSettings {
     const user = this.auth.authorize(token, 'settings.edit');
     const current = readSettings(this.db);

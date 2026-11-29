@@ -10,6 +10,8 @@ interface S {
 
 export function Settings(): ReactNode {
   const { data } = useLoad<S>('settings.get');
+  const logo = useLoad<string | null>('settings.logo');
+  const [lst, lrun] = useAction();
   const [f, set, setAll] = useFields({
     businessName: '', businessState: '', invoicePrefix: '', businessAddress: '', businessPhone: '', businessEmail: '', businessGstin: '', bankName: '', bankBranch: '', bankAccountNo: '', bankIfsc: '', invoiceTerms: '', reminder: '7',
   });
@@ -61,6 +63,13 @@ export function Settings(): ReactNode {
         </div>
         <Err text={st.error} /><Msg m={msg} />
         <div className="actions"><button className="primary" disabled={st.busy} onClick={save}>Save settings</button></div>
+        <h2 style={{ marginTop: 22 }}>Logo on your invoices</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          {logo.data ? <img src={logo.data} alt="Your logo" style={{ maxHeight: 60, maxWidth: 160, border: '1px solid #e4e7ec', padding: 4 }} /> : <span className="muted">No logo yet.</span>}
+          <button disabled={lst.busy} onClick={() => void lrun(async () => { await call('settings.chooseLogo'); logo.reload(); })}>{logo.data ? 'Change logo…' : 'Choose a logo…'}</button>
+          {logo.data && <button disabled={lst.busy} onClick={() => void lrun(async () => { await call('settings.clearLogo'); logo.reload(); })}>Remove logo</button>}
+        </div>
+        <Err text={lst.error} /><p className="hint">A PNG or JPEG picture, up to 300 KB.</p>
       </div>
     </>
   );

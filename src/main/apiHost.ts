@@ -6,6 +6,7 @@
  */
 import type { AppServices } from '../application/composition';
 import { AppError } from '../shared/errors';
+import { safeFileName } from '../shared/format';
 
 export type ApiResult<T = unknown> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; details?: unknown } };
 
@@ -16,6 +17,11 @@ export interface HostHooks {
   chooseFolder(): Promise<string | null>;
   saveInvoicePdf(billId: number): Promise<{ saved: boolean; path?: string }>;
   printInvoice(billId: number): Promise<{ printed: boolean }>;
+  chooseBackupFile(): Promise<string | null>;
+  chooseLogoFile(): Promise<Uint8Array | null>;
+  saveTextFile(defaultName: string, content: string): Promise<{ saved: boolean; path?: string }>;
+  savePdf(html: string, fileName: string): Promise<{ saved: boolean; path?: string }>;
+  restartApp(): void;
   log(message: string, error?: unknown): void;
 }
 
@@ -25,6 +31,11 @@ interface Ctx {
   host: ApiHost;
 }
 type Handler = (c: Ctx, ...args: never[]) => unknown;
+
+function needBackup(c: Ctx): NonNullable<AppServices['backup']> {
+  if (!c.s.backup) throw new AppError('INVARIANT', 'Backups are not available in demo mode.');
+  return c.s.backup;
+}
 
 const auth = <A extends unknown[], R>(fn: (c: Ctx, ...a: A) => R): { auth: true; fn: (c: Ctx, ...a: A) => R } => ({ auth: true, fn });
 const open = <A extends unknown[], R>(fn: (c: Ctx, ...a: A) => R): { auth: false; fn: (c: Ctx, ...a: A) => R } => ({ auth: false, fn });
@@ -166,6 +177,41 @@ const METHODS = {
   'purchases.deleteDraft': auth((c, id: number) => c.s.purchases.deleteDraft(c.token, id)),
   // ---- reports
   'reports.table': auth((c, req: object) => c.s.reports.table(c.token, req as never)),
+  // ---- user accounts (owner)
+  'users.list': auth((c) => c.s.users.list(c.token)),
+  'users.createEmployee': auth((c, input: object) => c.s.users.createEmployee(c.token, input as never)),
+  'users.setActive': auth((c, id: number, active: boolean) => c.s.users.setActive(c.token, id, active)),
+  'users.resetPassword': auth((c, id: number, temporaryPassword: string) => c.s.users.resetPassword(c.token, id, temporaryPassword)),
+  'users.setPermissions': auth((c, id: number, permissions: string[]) => c.s.users.setPermissions(c.token, id, permissions)),
+  // ---- logo
+  'settings.logo': auth((c) => c.s.settings.logo(c.token)),
+  'settings.chooseLogo': auth(async (c) => {
+    const bytes = await c.host.hooks.chooseLogoFile();
+    if (!bytes) return false;
+    c.s.settings.setLogo(c.token, bytes);
+    return true;
+  }),
+  'settings.clearLogo': auth((c) => c.s.settings.clearLogo(c.token)),
+  // ---- restore
+  'backup.chooseFile': auth((c) => c.host.hooks.chooseBackupFile()),
+  'backup.inspect': auth((c, path: string) => needBackup(c).inspect(c.token, path)),
+  'backup.restore': auth((c, path: string, confirmToken: string) => needBackup(c).restore(c.token, path, confirmToken)),
+  'backup.cancelRestore': auth((c) => needBackup(c).cancelRestore(c.token)),
+  'app.restart': auth((c) => c.host.hooks.restartApp()),
+  // ---- saving reports and statements
+  'reports.saveCsv': auth(async (c, req: object) => {
+    const title = c.s.reports.table(c.token, req as never).title;
+    return c.host.hooks.saveTextFile(`${safeFileName(title)}.csv`, c.s.reports.exportCsv(c.token, req as never));
+  }),
+  'reports.savePdf': auth((c, req: object) => {
+    const r = c.s.print.report(c.token, req as never);
+    return c.host.hooks.savePdf(r.html, r.fileName);
+  }),
+  'print.statementPdf': auth((c, customerId: number) => {
+    const r = c.s.print.customerStatement(c.token, customerId);
+    return c.host.hooks.savePdf(r.html, r.fileName);
+  }),
+  'payments.list': auth((c, f: object | undefined) => c.s.payments.list(c.token, { limit: 30, ...(f ?? {}) })),
   // ---- backup
   'backup.status': auth((c) => (c.s.backup ? c.s.backup.status(c.token) : null)),
   'backup.history': auth((c) => (c.s.backup ? c.s.backup.history(c.token, 10) : [])),

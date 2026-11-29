@@ -5,6 +5,7 @@ import { Err, Field, Modal, Msg, Search, StateSelect, toPaise, todayLocal, useAc
 
 type Kind = 'customer' | 'supplier';
 interface Party { id: number; name: string; phone: string | null; email: string | null; address: string | null; state: string | null; gstin: string | null; gstinDisplay: string; notes: string | null; balancePaise: number; placeOfSupply?: string | null; approvalStatus?: string }
+interface PayRow { id: number; receiptNo: string; paidOn: string; method: string; amountPaise: number; reversed: boolean; reversalReason: string | null; allocations: { billNo: string }[] }
 interface Statement { openingPaise: number; closingPaise: number; entries: { id: number; at: string; label: string; refNo: string | null; note: string | null; amountPaise: number; balanceAfterPaise: number }[] }
 
 function PartyForm({ kind, party, user, onClose, onSaved }: { kind: Kind; party?: Party; user: User; onClose: () => void; onSaved: () => void }): ReactNode {
@@ -57,6 +58,7 @@ function PartyDetail({ kind, id, user, onClose, onChanged }: { kind: Kind; id: n
   const [f, set] = useFields({ amount: '', method: '', date: todayLocal(), reference: '', note: '' });
   const [st, run, fail] = useAction();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const pays = useLoad<{ rows: PayRow[] }>(kind === 'customer' ? 'payments.list' : 'app.state', ...(kind === 'customer' ? [{ customerId: id }] : []));
   const party = data?.customer ?? data?.supplier;
   const canPay = kind === 'customer' ? can(user, 'payment.record') : can(user, 'supplier.pay');
   const pay = (): void => {
@@ -91,7 +93,15 @@ function PartyDetail({ kind, id, user, onClose, onChanged }: { kind: Kind; id: n
             <Err text={st.error} /><Msg m={msg} />
           </div>
         )}
-        <h2>Account statement</h2>
+        {kind === 'customer' && pays.data && 'rows' in pays.data && pays.data.rows.length > 0 && (<>
+          <h2>Payments received</h2>
+          <table className="tight" style={{ marginBottom: 14 }}><thead><tr><th>Receipt</th><th>Date</th><th>How</th><th>For bill</th><th className="r">Amount</th><th /></tr></thead><tbody>
+            {pays.data.rows.map((p) => (<tr key={p.id}><td>{p.receiptNo}</td><td>{p.paidOn}</td><td>{p.method}</td><td>{p.allocations.map((a) => a.billNo).join(', ')}</td><td className="r">{formatINR(p.amountPaise)}</td>
+              <td>{p.reversed ? <span className="chip bad">reversed: {p.reversalReason}</span> : can(user, 'payment.reverse') && <button onClick={() => { const why = window.prompt('Why is this payment being reversed? (for example: cheque bounced)'); if (why) void run(async () => { await call('payments.reverse', p.id, why); reload(); pays.reload(); onChanged(); }); }}>Reverse</button>}</td></tr>))}
+          </tbody></table>
+        </>)}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><h2>Account statement</h2>
+          {kind === 'customer' && <button onClick={() => void call<{ saved: boolean; path?: string }>('print.statementPdf', id).then((r) => setMsg(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null), (e: unknown) => setMsg({ ok: false, text: String(e) }))}>Save statement as PDF</button>}</div>
         <table className="tight"><thead><tr><th>When</th><th>Entry</th><th>Reference</th><th className="r">Debit</th><th className="r">Credit</th><th className="r">Balance</th></tr></thead><tbody>
           <tr><td /><td>Opening balance</td><td /><td /><td /><td className="r">{formatINR(data.openingPaise)}</td></tr>
           {data.entries.map((e) => (<tr key={e.id}><td>{when(e.at)}</td><td>{e.label}{e.note ? <span className="muted"> · {e.note}</span> : ''}</td><td>{e.refNo}</td><td className="r">{e.amountPaise > 0 ? formatINR(e.amountPaise) : ''}</td><td className="r">{e.amountPaise < 0 ? formatINR(-e.amountPaise) : ''}</td><td className="r">{formatINR(e.balanceAfterPaise)}</td></tr>))}

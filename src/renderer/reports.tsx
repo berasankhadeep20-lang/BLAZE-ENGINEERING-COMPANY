@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { call } from './api';
-import { Err, Field, formatQty, toMilli, useAction, useFields, useLoad } from './ui';
+import { Err, Field, formatQty, Msg, toMilli, useAction, useFields, useLoad } from './ui';
 
 interface Table { title: string; subtitle: string[]; columns: { header: string; kind: string }[]; rows: (string | number | null)[][]; totalsRow: (string | number | null)[] | null }
 
@@ -17,23 +17,27 @@ export function Reports(): ReactNode {
   const customers = useLoad<{ rows: { id: number; name: string }[] }>('customers.list', { limit: 500 });
   const [table, setTable] = useState<Table | null>(null);
   const [st, run] = useAction();
-  const go = (): void => {
-    void run(async () => {
-      const range = { ...(f.from ? { fromDate: f.from } : {}), ...(f.to ? { toDate: f.to } : {}) };
-      let req: object = { report: f.report, ...range };
-      if (f.report === 'SALES_AND_PURCHASES') req = { ...req, groupBy: f.groupBy };
-      if (f.report === 'CUSTOMER_HISTORY') {
-        if (!f.customerId) throw new Error('Choose a customer.');
-        req = { ...req, customerId: Number(f.customerId) };
-      }
-      if (f.report === 'LOW_MOVEMENT') {
-        const m = toMilli(f.maxSold || '0');
-        if (m === null) throw new Error('Type the number of units as a number.');
-        req = { ...req, maxSoldMilli: m };
-      }
-      setTable(await call<Table>('reports.table', req));
-    });
+  const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
+  const request = (): object => {
+    const range = { ...(f.from ? { fromDate: f.from } : {}), ...(f.to ? { toDate: f.to } : {}) };
+    let req: object = { report: f.report, ...range };
+    if (f.report === 'SALES_AND_PURCHASES') req = { ...req, groupBy: f.groupBy };
+    if (f.report === 'CUSTOMER_HISTORY') {
+      if (!f.customerId) throw new Error('Choose a customer.');
+      req = { ...req, customerId: Number(f.customerId) };
+    }
+    if (f.report === 'LOW_MOVEMENT') {
+      const m = toMilli(f.maxSold || '0');
+      if (m === null) throw new Error('Type the number of units as a number.');
+      req = { ...req, maxSoldMilli: m };
+    }
+    return req;
   };
+  const go = (): void => void run(async () => { setSaved(null); setTable(await call<Table>('reports.table', request())); });
+  const save = (kind: 'Csv' | 'Pdf'): void => void run(async () => {
+    const r = await call<{ saved: boolean; path?: string }>(`reports.save${kind}`, request());
+    setSaved(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null);
+  });
   return (
     <>
       <h1>Reports</h1>
@@ -48,8 +52,8 @@ export function Reports(): ReactNode {
           {f.report === 'CUSTOMER_HISTORY' && <Field label="Customer"><select value={f.customerId} onChange={set('customerId')}><option value="">Choose…</option>{customers.data?.rows.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}</select></Field>}
           {f.report === 'LOW_MOVEMENT' && <Field label="Sold at most (units)" hint="0 = nothing sold at all (default: last 90 days)"><input value={f.maxSold} onChange={set('maxSold')} /></Field>}
         </div>
-        <div className="actions"><button className="primary" disabled={st.busy} onClick={go}>Show report</button></div>
-        <Err text={st.error} />
+        <div className="actions"><button className="primary" disabled={st.busy} onClick={go}>Show report</button><button disabled={st.busy} onClick={() => save('Csv')}>Save for Excel (CSV)</button><button disabled={st.busy} onClick={() => save('Pdf')}>Save as PDF</button></div>
+        <Err text={st.error} /><Msg m={saved} />
       </div>
       {table && (<>
         <h2>{table.title}</h2>

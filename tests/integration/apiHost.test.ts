@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
 import { createServices } from '../../src/application/composition';
 import { openDatabase } from '../../src/infrastructure/db/connection';
 import { loadMigrations, migrate } from '../../src/infrastructure/db/migrate';
 import { ApiHost, METHOD_NAMES, type HostHooks } from '../../src/main/apiHost';
 import { fakeHasher } from '../helpers/auth';
-import { MIGRATIONS_DIR } from '../helpers/fileWorld';
+import { MIGRATIONS_DIR, OWNER_PW, cleanupWorlds, fileWorld, sellMore } from '../helpers/fileWorld';
 
 function makeHost(over: Partial<HostHooks> = {}): { host: ApiHost; logs: string[] } {
   const db = openDatabase(':memory:');
@@ -12,7 +13,8 @@ function makeHost(over: Partial<HostHooks> = {}): { host: ApiHost; logs: string[
   const logs: string[] = [];
   const hooks: HostHooks = {
     appVersion: '9.9.9', log: (m) => logs.push(m), enterDemo: () => Promise.reject(new Error('no demo here')), exitDemo: () => undefined,
-    chooseFolder: () => Promise.resolve(null), saveInvoicePdf: () => Promise.resolve({ saved: false }), printInvoice: () => Promise.resolve({ printed: false }), ...over,
+    chooseFolder: () => Promise.resolve(null), saveInvoicePdf: () => Promise.resolve({ saved: false }), printInvoice: () => Promise.resolve({ printed: false }),
+    chooseBackupFile: () => Promise.resolve(null), chooseLogoFile: () => Promise.resolve(null), saveTextFile: () => Promise.resolve({ saved: false }), savePdf: () => Promise.resolve({ saved: false }), restartApp: () => undefined, ...over,
   };
   return { host: new ApiHost(createServices({ db, hasher: fakeHasher }), hooks), logs };
 }
@@ -158,5 +160,118 @@ describe('the whole working day through the window\'s door', () => {
     expect(await host.invoke('items.list')).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } });
     expect(await host.invoke('settings.update', [{ businessName: 'x' }])).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } });
     expect(await host.invoke('sales.preview', [{ customerId: 1, lines: 'not a list' }])).toMatchObject({ ok: false });
+  });
+});
+
+afterEach(cleanupWorlds);
+
+/** A host on a real database file (so backup and restore work), with the window's file dialogs replaced by recorders. */
+async function fileHost(): Promise<{ host: ApiHost; w: Awaited<ReturnType<typeof fileWorld>>; calls: { restarts: number; saved: { name: string; content: string }[]; pdfs: { html: string; name: string }[]; picked: { backup: string | null; logo: Uint8Array | null } } }> {
+  const w = await fileWorld();
+  const calls = { restarts: 0, saved: [] as { name: string; content: string }[], pdfs: [] as { html: string; name: string }[], picked: { backup: null as string | null, logo: null as Uint8Array | null } };
+  const hooks: HostHooks = {
+    appVersion: 'test', log: () => undefined, enterDemo: () => Promise.reject(new Error('n/a')), exitDemo: () => undefined, chooseFolder: () => Promise.resolve(w.backupDir),
+    saveInvoicePdf: () => Promise.resolve({ saved: false }), printInvoice: () => Promise.resolve({ printed: false }),
+    chooseBackupFile: () => Promise.resolve(calls.picked.backup), chooseLogoFile: () => Promise.resolve(calls.picked.logo),
+    saveTextFile: (name, content) => { calls.saved.push({ name, content }); return Promise.resolve({ saved: true, path: `C:\\out\\${name}` }); },
+    savePdf: (html, name) => { calls.pdfs.push({ html, name }); return Promise.resolve({ saved: true, path: `C:\\out\\${name}` }); },
+    restartApp: () => { calls.restarts += 1; },
+  };
+  const host = new ApiHost(w.s, hooks);
+  expect(await host.invoke('auth.login', ['owner', OWNER_PW])).toMatchObject({ ok: true });
+  return { host, w, calls };
+}
+
+describe('user accounts, restore, logo, saved files and payment reversal through the door', () => {
+  it('the owner adds an employee, changes what they may do, disables, re-enables and resets them', async () => {
+    const { host } = await fileHost();
+    const made = await host.invoke('users.createEmployee', [{ username: 'ravi', displayName: 'Ravi', temporaryPassword: 'temp-pass-123', permissions: ['sale.create', 'inventory.view'] }]);
+    expect(made).toMatchObject({ ok: true });
+    const listed = await host.invoke('users.list');
+    expect((listed as { data: { username: string; role: string; permissions: string[] }[] }).data.map((u) => [u.username, u.role])).toEqual([['owner', 'OWNER'], ['ravi', 'EMPLOYEE']]);
+    const id = (listed as { data: { id: number; username: string }[] }).data.find((u) => u.username === 'ravi')?.id ?? 0;
+    expect(await host.invoke('users.setPermissions', [id, ['sale.create', 'report.view']])).toMatchObject({ ok: true });
+    expect(await host.invoke('users.setPermissions', [id, ['user.manage']])).toMatchObject({ ok: false, error: { code: 'VALIDATION' } }); // owner-only permission can never be handed out
+    await host.invoke('users.setActive', [id, false]);
+    await host.invoke('auth.logout');
+    expect(await host.invoke('auth.login', ['ravi', 'temp-pass-123'])).toMatchObject({ ok: false, error: { code: 'AUTH_FAILED' } });
+    await host.invoke('auth.login', ['owner', OWNER_PW]);
+    await host.invoke('users.setActive', [id, true]);
+    await host.invoke('users.resetPassword', [id, 'another-temp-1']);
+    await host.invoke('auth.logout');
+    expect(await host.invoke('auth.login', ['ravi', 'another-temp-1'])).toMatchObject({ ok: true, data: { mustChangePassword: true } });
+    expect(await host.invoke('users.list')).toMatchObject({ ok: false, error: { code: 'PASSWORD_CHANGE_REQUIRED' } }); // first they must choose their own password
+    await host.invoke('auth.changePassword', ['another-temp-1', 'ravi-own-pass-7']);
+    expect(await host.invoke('users.list')).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } }); // and an employee can never manage accounts
+  });
+
+  it('restore: choose a file, see exactly what will change, confirm, and the program is told to restart; it can be cancelled', async () => {
+    const { host, w, calls } = await fileHost();
+    const made = await host.invoke('backup.create', [w.backupDir]);
+    expect(made).toMatchObject({ ok: true });
+    const path = (made as { data: { path: string } }).data.path;
+    sellMore(w); // something recorded after the backup
+    calls.picked.backup = path;
+    expect(await host.invoke('backup.chooseFile')).toMatchObject({ ok: true, data: path });
+    const pv = await host.invoke('backup.inspect', [path]);
+    expect(pv).toMatchObject({ ok: true, data: { willBeLost: expect.arrayContaining([{ label: 'sale bills', count: 1 }]), explanation: expect.stringMatching(/REPLACES/) } });
+    const token = (pv as { data: { confirmToken: string } }).data.confirmToken;
+    expect(await host.invoke('backup.restore', [path, 'wrong-token'])).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await host.invoke('backup.restore', [path, token])).toMatchObject({ ok: true, data: { staged: true, restartRequired: true } });
+    expect(await host.invoke('backup.status')).toMatchObject({ data: { pendingRestore: { fromFile: path } } });
+    expect(await host.invoke('app.restart')).toMatchObject({ ok: true });
+    expect(calls.restarts).toBe(1);
+    expect(await host.invoke('backup.cancelRestore')).toMatchObject({ ok: true });
+    expect(await host.invoke('backup.status')).toMatchObject({ data: { pendingRestore: null } });
+  });
+
+  it('restore is not available where there is no backup service (the demo)', async () => {
+    const { host } = makeHost();
+    await host.invoke('auth.firstRunSetup', [setup]);
+    await host.invoke('auth.login', ['owner', 'owner-pass-1']);
+    expect(await host.invoke('backup.inspect', ['x.blazebak'])).toMatchObject({ ok: false, error: { code: 'INVARIANT' } });
+    expect(await host.invoke('backup.status')).toMatchObject({ ok: true, data: null });
+  });
+
+  it('logo: chosen through the file dialog, shown back, removed; a file that is not a picture is refused', async () => {
+    const { host, calls } = await fileHost();
+    expect(await host.invoke('settings.logo')).toMatchObject({ ok: true, data: null });
+    calls.picked.logo = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    expect(await host.invoke('settings.chooseLogo')).toMatchObject({ ok: true, data: true });
+    const shown = await host.invoke('settings.logo');
+    expect((shown as { data: string }).data.startsWith('data:image/png;base64,')).toBe(true);
+    await host.invoke('settings.clearLogo');
+    expect(await host.invoke('settings.logo')).toMatchObject({ data: null });
+    calls.picked.logo = new TextEncoder().encode('<svg><script>x</script></svg>');
+    expect(await host.invoke('settings.chooseLogo')).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    calls.picked.logo = null; // the user cancelled the dialog
+    expect(await host.invoke('settings.chooseLogo')).toMatchObject({ ok: true, data: false });
+  });
+
+  it('reports and statements can be saved as CSV or PDF', async () => {
+    const { host, w, calls } = await fileHost();
+    expect(await host.invoke('reports.saveCsv', [{ report: 'BEST_SELLERS' }])).toMatchObject({ ok: true, data: { saved: true } });
+    expect(calls.saved[0]?.name).toBe('Best-selling-items.csv');
+    expect(calls.saved[0]?.content.startsWith('\uFEFFCode,Item,Unit,Total quantity sold')).toBe(true);
+    expect(calls.saved[0]?.content).toContain('MC-40');
+    await host.invoke('reports.savePdf', [{ report: 'BEST_SELLERS' }]);
+    expect(calls.pdfs[0]).toMatchObject({ name: 'Best-selling-items.pdf' });
+    expect(calls.pdfs[0]?.html).toContain('Best-selling items');
+    await host.invoke('print.statementPdf', [w.ids.farm]);
+    expect(calls.pdfs[1]?.html).toContain('Statement of Account');
+    expect(calls.pdfs[1]?.name).toBe('Statement-Statement-of-Account-TEST-DAIRY-FARM.pdf'.replace('Statement-Statement-of-Account-', 'Statement-'));
+  });
+
+  it('a payment can be listed and reversed with a reason', async () => {
+    const { host, w } = await fileHost();
+    expect(await host.invoke('payments.record', [{ customerId: w.ids.farm, amountPaise: 5000, method: 'Cash' }])).toMatchObject({ ok: true });
+    const list = await host.invoke('payments.list', [{ customerId: w.ids.farm }]);
+    const rows = (list as { data: { rows: { id: number; reversed: boolean; amountPaise: number }[] } }).data.rows;
+    expect(rows.map((r) => [r.amountPaise, r.reversed])).toEqual([[5000, false], [100000, false]]); // newest first: the part payment taken with the first bill is below
+    expect(await host.invoke('payments.reverse', [rows[0]?.id ?? 0, ' '])).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await host.invoke('payments.reverse', [rows[0]?.id ?? 0, 'cheque bounced'])).toMatchObject({ ok: true });
+    const after = await host.invoke('payments.list', [{ customerId: w.ids.farm }]);
+    expect((after as { data: { rows: { reversed: boolean }[] } }).data.rows[0]?.reversed).toBe(true);
+    expect(existsSync(w.dbPath)).toBe(true);
   });
 });

@@ -7,8 +7,10 @@ import { Items } from './items';
 import { Parties } from './parties';
 import { Purchases } from './purchases';
 import { Reports } from './reports';
+import { Restore } from './restore';
 import { Sales } from './sales';
 import { Settings } from './settings';
+import { Users } from './users';
 import { Err, Msg, useFields, useLoad } from './ui';
 
 interface AppState { firstRun: boolean; mode: 'REAL' | 'DEMO'; version: string; user: User | null }
@@ -201,7 +203,7 @@ function Dashboard({ user, go }: { user: User; go: (page: string) => void }): Re
 }
 
 interface Hist { id: number; at: string; kind: string; path: string; verified: boolean; fileStillThere: boolean }
-function Backup({ mode }: { mode: string }): ReactNode {
+function Backup({ mode, user }: { mode: string; user: User }): ReactNode {
   const st = useLoad<BackupStatus | null>('backup.status');
   const hist = useLoad<Hist[]>('backup.history');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -233,8 +235,9 @@ function Backup({ mode }: { mode: string }): ReactNode {
         <button disabled={busy} onClick={() => void run(true)}>Choose another folder…</button>
       </div>
       <Msg m={msg} /><Err text={st.error} />
-      <p className="muted" style={{ marginTop: 16 }}>A backup is only reported as saved after the file has been written, read back and checked. Keep a copy on a USB drive away from the shop. Restoring from a backup is coming in the next update.</p>
+      <p className="muted" style={{ marginTop: 16 }}>A backup is only reported as saved after the file has been written, read back and checked. Keep a copy on a USB drive away from the shop.</p>
     </div>
+    {mode === 'REAL' && can(user, 'backup.restore') && <Restore />}
     {hist.data && hist.data.length > 0 && (<><h2 style={{ marginTop: 20 }}>Recent backups</h2><table style={{ maxWidth: 900 }}><thead><tr><th>When</th><th>Kind</th><th>File</th><th>Checked</th></tr></thead><tbody>
       {hist.data.map((h) => (<tr key={h.id}><td>{h.at.slice(0, 16).replace('T', ' ')}</td><td>{h.kind}</td><td>{h.path}{!h.fileStillThere && <span className="chip bad" style={{ marginLeft: 6 }}>file missing</span>}</td><td>{h.verified ? 'yes' : 'no'}</td></tr>))}</tbody></table></>)}
   </>);
@@ -249,6 +252,7 @@ const PAGES: { id: string; label: string; show: (u: User) => boolean }[] = [
   { id: 'customers', label: 'Customers and dues', show: (u) => can(u, 'customer.view') },
   { id: 'suppliers', label: 'Suppliers', show: (u) => can(u, 'supplier.view') },
   { id: 'reports', label: 'Reports', show: (u) => can(u, 'report.view') },
+  { id: 'users', label: 'Users and permissions', show: (u) => can(u, 'user.manage') },
   { id: 'settings', label: 'Settings', show: (u) => can(u, 'settings.edit') },
   { id: 'backup', label: 'Backup', show: (u) => can(u, 'backup.create', 'backup.restore') },
 ];
@@ -267,7 +271,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }): Re
         <nav className="side">
           <div className="brand">Blaze Billing</div>
           {PAGES.filter((p) => p.show(user)).map((p) => (<button key={p.id} className={`nav ${page === p.id ? 'active' : ''}`} onClick={() => setPage(p.id)}>{p.label}</button>))}
-          <div className="soon">Coming next: user accounts and permissions, and restoring a backup.</div>
+          
           <div className="who">{user.displayName}<br /><span style={{ opacity: 0.7 }}>{user.role === 'OWNER' ? 'Owner' : 'Employee'} · v{state.version}</span>
             <button onClick={() => void leave()}>{state.mode === 'DEMO' ? 'Leave demo' : 'Sign out'}</button></div>
         </nav>
@@ -279,8 +283,9 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }): Re
           {page === 'customers' && <Parties kind="customer" user={user} />}
           {page === 'suppliers' && <Parties kind="supplier" user={user} />}
           {page === 'reports' && <Reports />}
+          {page === 'users' && <Users />}
           {page === 'settings' && <Settings />}
-          {page === 'backup' && <Backup mode={state.mode} />}
+          {page === 'backup' && <Backup mode={state.mode} user={user} />}
         </main>
       </div>
     </div>
