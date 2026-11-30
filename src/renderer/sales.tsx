@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { ApiError, call, can, errText, type User } from './api';
+import { PartyForm } from './parties';
 import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useFields, useLoad, type ItemRow } from './ui';
 
 interface Settings { businessState: string | null; invoicePrefix: string | null; paymentMethods: string[] }
@@ -48,6 +49,7 @@ export function SaleEditor({ user, draftId, onClose }: { user: User; draftId: nu
   const [st, run, fail] = useAction();
   const [ack, setAck] = useState<{ lineNo: number; itemCode: string }[] | null>(null);
   const [done, setDone] = useState<Bill | null>(null);
+  const [newCustomer, setNewCustomer] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -155,11 +157,12 @@ export function SaleEditor({ user, draftId, onClose }: { user: User; draftId: nu
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button onClick={onClose}>Back</button><h1 style={{ margin: 0 }}>{id ? 'Edit draft bill' : 'New sale bill'}</h1></div>
+      {newCustomer && <PartyForm kind="customer" user={user} onClose={() => setNewCustomer(false)} onSaved={(newId) => { setNewCustomer(false); customers.reload(); if (newId) set('customerId')({ target: { value: String(newId) } }); }} />}
       {needsSetup && <div className="warn" style={{ marginTop: 12 }}>Before you can issue bills, the owner must enter the business state and the invoice number prefix in Settings.</div>}
       <div className="editor" style={{ marginTop: 14 }}>
         <div>
           <div className="form" style={{ gridTemplateColumns: '2fr 1fr' }}>
-            <Field label="Customer"><select value={f.customerId} onChange={set('customerId')}><option value="">Choose a customer…</option>{customers.data?.rows.map((c) => (<option key={c.id} value={c.id}>{c.name}{c.approvalStatus === 'PENDING' ? ' (awaiting approval)' : ''}</option>))}</select></Field>
+            <Field label="Customer"><div style={{ display: 'flex', gap: 8 }}><select value={f.customerId} onChange={set('customerId')}><option value="">Choose a customer…</option>{customers.data?.rows.map((c) => (<option key={c.id} value={c.id}>{c.name}{c.approvalStatus === 'PENDING' ? ' (awaiting approval)' : ''}</option>))}</select>{can(user, 'customer.create') && <button style={{ whiteSpace: 'nowrap' }} onClick={() => setNewCustomer(true)}>New customer</button>}</div></Field>
             <Field label="Bill date"><input type="date" value={f.date} max={todayLocal()} onChange={set('date')} /></Field>
           </div>
           {customer?.approvalStatus === 'PENDING' && <div className="warn">This customer is waiting for the owner's approval. You can save the bill as a draft, but it cannot be issued until the owner approves.</div>}

@@ -1,6 +1,6 @@
 {
   "name": "blaze-engineering-company",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Blaze Billing: offline billing and inventory for BLAZE ENGINEERING COMPANY",
   "type": "module",
@@ -70,7 +70,8 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,

@@ -161,6 +161,7 @@ else {
     });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
+    host?.autoBackupIfDue(); // never blocks closing: a failure is only recorded
     demo?.db.close();
     realDb?.close();
   });

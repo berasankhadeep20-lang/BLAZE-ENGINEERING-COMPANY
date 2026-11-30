@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { formatINR } from '../domain/money';
-import { call, can, type User } from './api';
+import { call, can, errText, type User } from './api';
 import { Err, Field, Modal, Msg, Search, StateSelect, toPaise, todayLocal, useAction, useFields, useLoad, when } from './ui';
 
 type Kind = 'customer' | 'supplier';
@@ -8,7 +8,7 @@ interface Party { id: number; name: string; phone: string | null; email: string 
 interface PayRow { id: number; receiptNo: string; paidOn: string; method: string; amountPaise: number; reversed: boolean; reversalReason: string | null; allocations: { billNo: string }[] }
 interface Statement { openingPaise: number; closingPaise: number; entries: { id: number; at: string; label: string; refNo: string | null; note: string | null; amountPaise: number; balanceAfterPaise: number }[] }
 
-function PartyForm({ kind, party, user, onClose, onSaved }: { kind: Kind; party?: Party; user: User; onClose: () => void; onSaved: () => void }): ReactNode {
+export function PartyForm({ kind, party, user, onClose, onSaved }: { kind: Kind; party?: Party; user: User; onClose: () => void; onSaved: (newId?: number) => void }): ReactNode {
   const [f, set] = useFields({
     name: party?.name ?? '', phone: party?.phone ?? '', email: party?.email ?? '', address: party?.address ?? '', state: party?.state ?? '', gstin: party?.gstin ?? '',
     place: party?.placeOfSupply ?? '', notes: party?.notes ?? '', opening: '',
@@ -25,9 +25,10 @@ function PartyForm({ kind, party, user, onClose, onSaved }: { kind: Kind; party?
     }
     void run(async () => {
       const m = kind === 'customer' ? 'customers' : 'suppliers';
+      let newId: number | undefined;
       if (party) await call(`${m}.update`, party.id, { ...common, ...extra });
-      else await call(`${m}.create`, { ...common, ...extra, ...(opening ? { openingBalancePaise: opening } : {}) });
-      onSaved();
+      else newId = await call<number>(`${m}.create`, { ...common, ...extra, ...(opening ? { openingBalancePaise: opening } : {}) });
+      onSaved(newId);
     });
   };
   const label = kind === 'customer' ? 'customer' : 'supplier';
@@ -101,7 +102,8 @@ function PartyDetail({ kind, id, user, onClose, onChanged }: { kind: Kind; id: n
           </tbody></table>
         </>)}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><h2>Account statement</h2>
-          {kind === 'customer' && <button onClick={() => void call<{ saved: boolean; path?: string }>('print.statementPdf', id).then((r) => setMsg(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null), (e: unknown) => setMsg({ ok: false, text: String(e) }))}>Save statement as PDF</button>}</div>
+          <span style={{ display: 'flex', gap: 8 }}><button onClick={() => void call<{ saved: boolean; path?: string }>(`${m}.saveStatementCsv`, id).then((r) => setMsg(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null), (e: unknown) => setMsg({ ok: false, text: errText(e) }))}>Save for Excel</button>
+          {kind === 'customer' && <button onClick={() => void call<{ saved: boolean; path?: string }>('print.statementPdf', id).then((r) => setMsg(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null), (e: unknown) => setMsg({ ok: false, text: errText(e) }))}>Save statement as PDF</button>}</span></div>
         <table className="tight"><thead><tr><th>When</th><th>Entry</th><th>Reference</th><th className="r">Debit</th><th className="r">Credit</th><th className="r">Balance</th></tr></thead><tbody>
           <tr><td /><td>Opening balance</td><td /><td /><td /><td className="r">{formatINR(data.openingPaise)}</td></tr>
           {data.entries.map((e) => (<tr key={e.id}><td>{when(e.at)}</td><td>{e.label}{e.note ? <span className="muted"> · {e.note}</span> : ''}</td><td>{e.refNo}</td><td className="r">{e.amountPaise > 0 ? formatINR(e.amountPaise) : ''}</td><td className="r">{e.amountPaise < 0 ? formatINR(-e.amountPaise) : ''}</td><td className="r">{formatINR(e.balanceAfterPaise)}</td></tr>))}
@@ -119,6 +121,8 @@ export function Parties({ kind, user }: { kind: Kind; user: User }): ReactNode {
   const [form, setForm] = useState<{ party?: Party } | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
   const [st, run] = useAction();
+  const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
+  const saveDues = (method: string): void => void run(async () => { const r = await call<{ saved: boolean; path?: string }>(method, {}); setSaved(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null); });
   const canAdd = kind === 'customer' ? can(user, 'customer.create') : can(user, 'supplier.edit');
   const canEdit = kind === 'customer' ? can(user, 'customer.edit') : can(user, 'supplier.edit');
   return (
@@ -126,9 +130,10 @@ export function Parties({ kind, user }: { kind: Kind; user: User }): ReactNode {
       <h1>{kind === 'customer' ? 'Customers and dues' : 'Suppliers'}</h1>
       <Search value={q} onChange={setQ}>
         <label style={{ margin: 0, fontWeight: 400 }}><input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={dues} onChange={(e) => setDues(e.target.checked)} />{kind === 'customer' ? 'Only customers who owe money' : 'Only suppliers I owe'}</label>
+        {kind === 'customer' && <><button onClick={() => saveDues('print.duesPdf')}>Print who owes (PDF)</button><button onClick={() => saveDues('customers.saveDuesCsv')}>Save dues for Excel</button></>}
         {canAdd && <button className="primary" style={{ marginLeft: 'auto' }} onClick={() => setForm({})}>{kind === 'customer' ? 'Add customer' : 'Add supplier'}</button>}
       </Search>
-      <Err text={error ?? st.error} />
+      <Err text={error ?? st.error} /><Msg m={saved} />
       <table><thead><tr><th>Name</th><th>Phone</th><th>State</th><th>GSTIN</th><th className="r">{kind === 'customer' ? 'Owes you' : 'You owe'}</th><th /><th /></tr></thead><tbody>
         {data?.rows.map((p) => (
           <tr key={p.id}><td>{p.name}</td><td>{p.phone}</td><td>{p.state}</td><td>{p.gstinDisplay}</td><td className="r">{formatINR(p.balancePaise)}</td>

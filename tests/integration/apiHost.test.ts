@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServices } from '../../src/application/composition';
 import { openDatabase } from '../../src/infrastructure/db/connection';
 import { loadMigrations, migrate } from '../../src/infrastructure/db/migrate';
@@ -273,5 +274,82 @@ describe('user accounts, restore, logo, saved files and payment reversal through
     const after = await host.invoke('payments.list', [{ customerId: w.ids.farm }]);
     expect((after as { data: { rows: { reversed: boolean }[] } }).data.rows[0]?.reversed).toBe(true);
     expect(existsSync(w.dbPath)).toBe(true);
+  });
+});
+
+describe('automatic backup when signing out or closing, and the new printed lists', () => {
+  const backups = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith('.blazebak')) : []);
+
+  it('signing out makes a backup once a day when a folder is chosen, and never stands in the way of signing out', async () => {
+    const { host, w } = await fileHost();
+    expect(host.autoBackupIfDue()).toEqual({ made: false, why: 'no backup folder chosen' });
+    await host.invoke('settings.update', [{ backupFolder: w.backupDir }]);
+    const before = backups(w.backupDir).length;
+    expect(await host.invoke('settings.get')).toMatchObject({ data: { backupOnExit: true } }); // on unless the owner turns it off
+
+    expect(await host.invoke('auth.logout')).toMatchObject({ ok: true });
+    expect(backups(w.backupDir)).toHaveLength(before + 1);
+    expect(await host.invoke('backup.status')).toMatchObject({ ok: false, error: { code: 'AUTH_FAILED' } }); // signed out
+
+    await host.invoke('auth.login', ['owner', OWNER_PW]);
+    expect(host.autoBackupIfDue()).toEqual({ made: false, why: 'already backed up today' }); // not again the same day
+    await host.invoke('auth.logout');
+    expect(backups(w.backupDir)).toHaveLength(before + 1);
+  });
+
+  it('can be turned off, is skipped for people who may not back up, and a broken folder only records a failure', async () => {
+    const { host, w } = await fileHost();
+    await host.invoke('settings.update', [{ backupFolder: w.backupDir, backupOnExit: false }]);
+    expect(host.autoBackupIfDue()).toEqual({ made: false, why: 'automatic backup is off' });
+
+    await host.invoke('settings.update', [{ backupOnExit: true }]);
+    await host.invoke('users.createEmployee', [{ username: 'ravi', displayName: 'Ravi', temporaryPassword: 'temp-pass-123', permissions: ['sale.create'] }]);
+    await host.invoke('auth.logout');
+    await host.invoke('auth.login', ['ravi', 'temp-pass-123']);
+    await host.invoke('auth.changePassword', ['temp-pass-123', 'ravi-own-pass-7']);
+    const n = backups(w.backupDir).length;
+    expect(host.autoBackupIfDue().made).toBe(false); // no permission: quietly skipped
+    expect(await host.invoke('auth.logout')).toMatchObject({ ok: true });
+    expect(backups(w.backupDir)).toHaveLength(n);
+
+  });
+
+  it('a broken backup folder (for example a removed USB drive) only records a failure and never stops signing out', async () => {
+    const { host, w } = await fileHost();
+    const notAFolder = join(w.backupDir, '..', 'a-file');
+    writeFileSync(notAFolder, 'x');
+    await host.invoke('settings.update', [{ backupFolder: notAFolder }]);
+    expect(host.autoBackupIfDue()).toEqual({ made: false, why: 'failed' });
+    expect(await host.invoke('backup.status')).toMatchObject({ data: { lastFailure: expect.anything() } }); // shown on the dashboard next time
+    expect(await host.invoke('auth.logout')).toMatchObject({ ok: true }); // and signing out still works
+  });
+
+  it('stock list, dues list and statements can be saved as PDF or for Excel', async () => {
+    const { host, w, calls } = await fileHost();
+    await host.invoke('print.stockPdf', [{}]);
+    expect(calls.pdfs[0]?.html).toContain('MC-40');
+    await host.invoke('items.saveCsv', [{}]);
+    expect(calls.saved[0]).toMatchObject({ name: 'Stock-list.csv' });
+    expect(calls.saved[0]?.content).toContain('MC-40');
+    await host.invoke('print.duesPdf', [{}]);
+    expect(calls.pdfs[1]?.html).toContain('TEST DAIRY FARM');
+    await host.invoke('customers.saveDuesCsv', [{}]);
+    expect(calls.saved[1]).toMatchObject({ name: 'Customer-dues.csv' });
+    await host.invoke('customers.saveStatementCsv', [w.ids.farm]);
+    expect(calls.saved[2]?.name).toBe('Statement-TEST-DAIRY-FARM.csv');
+    await host.invoke('suppliers.saveStatementCsv', [w.ids.supplier]);
+    expect(calls.saved[3]?.name).toBe('Statement-SAMPLE-SUPPLIER.csv');
+  });
+
+  it('a half-finished purchase can be saved, reopened with everything in it, changed, and deleted', async () => {
+    const { host, w } = await fileHost();
+    const input = { supplierId: w.ids.supplier, supplierInvoiceNo: 'S-77', supplierInvoiceDate: '2026-11-05', billDate: '2026-11-05', lines: [{ itemId: w.ids.can, invoicedQtyMilli: 3000, receivedQtyMilli: 1000, ratePaise: 81000, discountPaise: 500 }], delivery: { amountPaise: 20000, gstRateBp: 1800 } };
+    const saved = (await host.invoke('purchases.saveDraft', [input])) as { data: { id: number; status: string } };
+    expect(saved.data.status).toBe('DRAFT');
+    const again = await host.invoke('purchases.get', [saved.data.id]);
+    expect(again).toMatchObject({ ok: true, data: { supplierInvoiceNo: 'S-77', supplierInvoiceDate: '2026-11-05', lines: [{ itemId: w.ids.can, invoicedQtyMilli: 3000, receivedQtyMilli: 1000, ratePaise: 81000, discountPaise: 500 }], totals: { deliveryPaise: 20000, deliveryGstRateBp: 1800 } } });
+    expect(await host.invoke('purchases.saveDraft', [{ ...input, id: saved.data.id, supplierInvoiceNo: 'S-78' }])).toMatchObject({ ok: true, data: { id: saved.data.id, supplierInvoiceNo: 'S-78' } });
+    expect(await host.invoke('purchases.deleteDraft', [saved.data.id])).toMatchObject({ ok: true });
+    expect(await host.invoke('purchases.get', [saved.data.id])).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
   });
 });

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { COMMON_UNITS } from '../domain/inventory';
 import { formatINR } from '../domain/money';
 import { call, can, type User } from './api';
-import { Err, Field, formatQty, Modal, rs, Search, toMilli, toPaise, useAction, useFields, useLoad, type ItemRow } from './ui';
+import { Err, Field, formatQty, Modal, Msg, rs, Search, toMilli, toPaise, useAction, useFields, useLoad, type ItemRow } from './ui';
 
 const bp = (pct: string): number | null => {
   const n = Number(pct);
@@ -88,6 +88,9 @@ export function Items({ user }: { user: User }): ReactNode {
   const [form, setForm] = useState<{ item?: ItemRow } | null>(null);
   const [stock, setStock] = useState<ItemRow | null>(null);
   const [st, run] = useAction();
+  const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
+  const filters = { search: q, status: inactive ? 'ALL' : 'ACTIVE' };
+  const save = (method: string): void => void run(async () => { const r = await call<{ saved: boolean; path?: string }>(method, filters); setSaved(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null); });
   const canAdd = can(user, 'item.create') && can(user, 'price.edit');
   return (
     <>
@@ -95,9 +98,10 @@ export function Items({ user }: { user: User }): ReactNode {
       <Search value={q} onChange={setQ}>
         <label style={{ margin: 0, fontWeight: 400 }}><input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={inactive} onChange={(e) => setInactive(e.target.checked)} />Show inactive items</label>
         <span className="muted">{data ? `${String(data.total)} item(s)` : ''}</span>
+        <button onClick={() => save('print.stockPdf')}>Print list (PDF)</button><button onClick={() => save('items.saveCsv')}>Save for Excel</button>
         {canAdd && <button className="primary" style={{ marginLeft: 'auto' }} onClick={() => setForm({})}>Add item</button>}
       </Search>
-      <Err text={error ?? st.error} />
+      <Err text={error ?? st.error} /><Msg m={saved} />
       <table><thead><tr><th>Code</th><th>Item</th><th>Category</th><th>Unit</th><th className="r">In stock</th><th className="r">Reorder at</th><th className="r">Sale rate</th><th>Status</th><th /></tr></thead><tbody>
         {data?.rows.map((i) => (
           <tr key={i.id}><td>{i.code}</td><td>{i.name}</td><td>{i.category}</td><td>{i.uomLabel}</td><td className="r">{formatQty(i.qtyMilli)}</td><td className="r">{formatQty(i.reorderQtyMilli)}</td><td className="r">{formatINR(i.saleRatePaise)}</td>

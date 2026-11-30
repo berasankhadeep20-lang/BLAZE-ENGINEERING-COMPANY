@@ -16,7 +16,15 @@ The installer is not code-signed yet, so Windows SmartScreen may say "Windows pr
 - Your data lives in `%APPDATA%\Blaze Billing\data\`. Uninstalling the program does NOT delete it. Back up regularly from the Backup screen.
 - Problems are written to `%APPDATA%\Blaze Billing\blaze.log`.
 
-## What version 0.3.0 contains
+## What version 0.4.0 contains
+- **Automatic backup**: when someone signs out or closes the program, it backs up (once a day) to the folder chosen on the Backup page. It can be turned off in Settings, and a failure never stops anyone signing out.
+- **Printed lists and Excel files**: stock list, who owes what, customer and supplier statements.
+- **Half-finished purchases** can be saved as drafts and reopened. **New customer** can be added from inside the bill screen.
+- A proper **program icon**, and a plain-language **user guide** (`docs/USER_GUIDE.md`).
+
+(Everything below was already in 0.3.0.)
+
+### Earlier versions
 - **Settings** (owner): business name, state, invoice prefix, GSTIN, address, phone, email, bank details, terms. Fill in the state and the prefix first: bills cannot be issued without them.
 - **Inventory**: add and edit items (with the stock you have now), categories, correct stock after a count or damage, deactivate items.
 - **Customers and suppliers**: add, edit, statements, record payments received or made; new customers added by an employee wait for the owner to approve them.
@@ -28,7 +36,7 @@ The installer is not code-signed yet, so Windows SmartScreen may say "Windows pr
 - **Logo** on your invoices (Settings), **Save for Excel (CSV)** and **Save as PDF** on every report, **statement as PDF** for a customer, and **Reverse** for a payment (for example a bounced cheque).
 - Dashboard, backup with verification, demo mode, and sign-in as before.
 
-Not in this version yet: reopening a half-finished purchase, and importing last year's data from the old software.
+Not in this version yet: importing last year's data from the old software (needs a look at that data first), and credit notes for returned goods (for now, cancel the bill and issue a new one).
 
 ## Updating from an earlier version
 Run the new installer over the old one. Your data stays (it lives in `%APPDATA%\Blaze Billing\data\`).

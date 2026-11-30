@@ -74,6 +74,28 @@ export class ApiHost {
     this.token = token;
   }
 
+  /**
+   * Called when someone signs out or the program closes: makes a backup if one is set up (a folder is chosen, "automatic" is on, the person may back up) and none was made today.
+   * It never stops the sign-out or the exit: a failure is simply recorded (and shown on the dashboard next time).
+   */
+  autoBackupIfDue(): { made: boolean; why: string } {
+    try {
+      const token = this.token;
+      const s = this.services;
+      if (!token || this.mode !== 'REAL' || !s.backup) return { made: false, why: 'not applicable' };
+      const cfg = s.settings.get(token);
+      if (!cfg.backupOnExit) return { made: false, why: 'automatic backup is off' };
+      if (!cfg.backupFolder) return { made: false, why: 'no backup folder chosen' };
+      const st = s.backup.status(token);
+      if (st.lastBackup && st.lastBackup.daysAgo < 1) return { made: false, why: 'already backed up today' };
+      s.backup.create(token, { folder: cfg.backupFolder });
+      return { made: true, why: 'done' };
+    } catch (e) {
+      this.hooks.log('automatic backup did not complete', e);
+      return { made: false, why: 'failed' };
+    }
+  }
+
   /** Who is signed in (null if nobody, or if the session ended). */
   currentUser(): ReturnType<AppServices['auth']['getSession']> | null {
     if (!this.token) return null;
@@ -112,6 +134,7 @@ const METHODS = {
     return r.user;
   }),
   'auth.logout': open((c) => {
+    c.host.autoBackupIfDue();
     if (c.host.currentUser()) c.s.auth.logout(c.token);
     c.host.setSession(null);
   }),
@@ -212,6 +235,19 @@ const METHODS = {
     return c.host.hooks.savePdf(r.html, r.fileName);
   }),
   'payments.list': auth((c, f: object | undefined) => c.s.payments.list(c.token, { limit: 30, ...(f ?? {}) })),
+  // ---- printed lists and exports
+  'print.stockPdf': auth((c, f: object | undefined) => {
+    const r = c.s.print.stockList(c.token, (f ?? {}) as never);
+    return c.host.hooks.savePdf(r.html, r.fileName);
+  }),
+  'items.saveCsv': auth((c, f: object | undefined) => c.host.hooks.saveTextFile('Stock-list.csv', c.s.items.exportCsv(c.token, (f ?? {}) as never))),
+  'print.duesPdf': auth((c, f: object | undefined) => {
+    const r = c.s.print.customerDues(c.token, (f ?? {}) as never);
+    return c.host.hooks.savePdf(r.html, r.fileName);
+  }),
+  'customers.saveDuesCsv': auth((c, f: object | undefined) => c.host.hooks.saveTextFile('Customer-dues.csv', c.s.customers.exportDuesCsv(c.token, (f ?? {}) as never))),
+  'customers.saveStatementCsv': auth((c, id: number) => c.host.hooks.saveTextFile(`Statement-${safeFileName(c.s.customers.get(c.token, id).name)}.csv`, c.s.customers.exportStatementCsv(c.token, id))),
+  'suppliers.saveStatementCsv': auth((c, id: number) => c.host.hooks.saveTextFile(`Statement-${safeFileName(c.s.suppliers.get(c.token, id).name)}.csv`, c.s.suppliers.exportStatementCsv(c.token, id))),
   // ---- backup
   'backup.status': auth((c) => (c.s.backup ? c.s.backup.status(c.token) : null)),
   'backup.history': auth((c) => (c.s.backup ? c.s.backup.history(c.token, 10) : [])),

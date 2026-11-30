@@ -39,6 +39,7 @@ export interface AppSettings {
   paymentMethods: string[];
   backupFolder: string | null; // where "Back up now" saves by default (for example a USB drive); remembered after each backup
   backupReminderDays: number; // remind the owner when the last backup is this many days old; 0 = no reminder
+  backupOnExit: boolean; // when someone signs out or closes the program, make a backup if none was made today (needs a backup folder)
   hasLogo: boolean;
 }
 
@@ -67,6 +68,7 @@ const KEY = {
   paymentMethods: 'payment.methods',
   backupFolder: 'backup.folder',
   backupReminderDays: 'backup.reminder_days',
+  backupOnExit: 'backup.on_exit',
 } as const satisfies Record<Exclude<keyof AppSettings, 'hasLogo'>, string>;
 const LOGO_KEY = 'business.logo';
 
@@ -111,6 +113,7 @@ export function readSettings(db: Db): AppSettings {
     paymentMethods: stringList(m.get(KEY.paymentMethods), DEFAULT_PAYMENT_METHODS, false),
     backupFolder: get(KEY.backupFolder),
     backupReminderDays: ((n) => (Number.isInteger(n) && n >= 0 && n <= 365 ? n : 7))(m.has(KEY.backupReminderDays) ? Number(m.get(KEY.backupReminderDays)) : 7),
+    backupOnExit: m.get(KEY.backupOnExit) !== 'false',
     hasLogo: !!db.prepare('SELECT 1 FROM app_setting WHERE key = ?').get(LOGO_KEY),
   };
 }
@@ -225,6 +228,7 @@ export class SettingsService {
       next[KEY.roundOff] = patch.roundOff;
     }
     if (patch.warnBelowCost !== undefined) next[KEY.warnBelowCost] = patch.warnBelowCost ? 'true' : 'false';
+    if (patch.backupOnExit !== undefined) next[KEY.backupOnExit] = patch.backupOnExit ? 'true' : 'false';
     if (patch.paymentMethods !== undefined) {
       const list = patch.paymentMethods.map((x) => x.trim());
       p.require(list.length >= 1 && list.length <= 10, 'give 1 to 10 payment methods');

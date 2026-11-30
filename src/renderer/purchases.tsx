@@ -7,11 +7,11 @@ import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toP
 interface Settings { paymentMethods: string[] }
 interface PQuote { itemId: number; code: string; description: string; uomLabel: string; currentRatePaise: number; stockQtyMilli: number; lastRatePaise: number | null }
 interface PLine { key: number; itemId: number; label: string; inv: string; recv: string; touched: boolean; rate: string; discount: string; q: PQuote }
-interface PTotals { goodsTaxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; deliveryPaise: number; roundOffPaise: number; totalPaise: number }
+interface PTotals { deliveryGstRateBp?: number; goodsTaxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; deliveryPaise: number; roundOffPaise: number; totalPaise: number }
 interface PPreview { taxType: string; lines: { totalPaise: number }[]; totals: PTotals }
 interface PBill {
-  id: number; billNo: string | null; status: string; billDate: string; supplierInvoiceNo: string; supplier: { id: number; name: string }; taxType: string; goodsPending: boolean;
-  lines: { lineNo: number; description: string; uomLabel: string; invoicedQtyMilli: number; receivedQtyMilli: number; pendingQtyMilli: number; ratePaise: number; totalPaise: number }[];
+  id: number; billNo: string | null; status: string; billDate: string; supplierInvoiceNo: string; supplierInvoiceDate: string; paidAtEntryPaise: number; supplier: { id: number; name: string }; taxType: string; goodsPending: boolean;
+  lines: { lineNo: number; itemId: number; discountPaise: number; description: string; uomLabel: string; invoicedQtyMilli: number; receivedQtyMilli: number; pendingQtyMilli: number; ratePaise: number; totalPaise: number }[];
   totals: PTotals; outstandingPaise: number | null; cancelReason: string | null;
 }
 let pKey = 1;
@@ -20,16 +20,32 @@ const bpOf = (pct: string): number | null => {
   return pct.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) : null;
 };
 
-function PurchaseEditor({ user, onClose }: { user: User; onClose: () => void }): ReactNode {
+function PurchaseEditor({ user, draftId, onClose }: { user: User; draftId: number | null; onClose: () => void }): ReactNode {
   const settings = useLoad<Settings>('settings.get');
   const suppliers = useLoad<{ rows: { id: number; name: string }[] }>('suppliers.list', { limit: 500 });
-  const [f, set] = useFields({ supplierId: '', invNo: '', invDate: todayLocal(), billDate: todayLocal(), delAmt: '', delGst: '18', paid: '', method: '', notes: '' });
+  const [id, setId] = useState<number | null>(draftId);
+  const [f, set, setAll] = useFields({ supplierId: '', invNo: '', invDate: todayLocal(), billDate: todayLocal(), delAmt: '', delGst: '18', paid: '', method: '', notes: '' });
   const [lines, setLines] = useState<PLine[]>([]);
   const [updateRates, setUpdateRates] = useState(false);
   const [preview, setPreview] = useState<PPreview | null>(null);
   const [prevErr, setPrevErr] = useState('');
-  const [st, run] = useAction();
+  const [st, run, fail] = useAction();
   const [done, setDone] = useState<PBill | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!draftId) return;
+    void (async () => {
+      const b = await call<PBill>('purchases.get', draftId);
+      const loaded: PLine[] = [];
+      for (const l of b.lines) {
+        const q = await call<PQuote>('purchases.quoteLine', { itemId: l.itemId, supplierId: b.supplier.id });
+        loaded.push({ key: pKey++, itemId: l.itemId, label: `${q.code} - ${q.description}`, inv: formatQty(l.invoicedQtyMilli), recv: formatQty(l.receivedQtyMilli), touched: true, rate: rs(l.ratePaise), discount: l.discountPaise ? rs(l.discountPaise) : '', q });
+      }
+      setLines(loaded);
+      setAll({ supplierId: String(b.supplier.id), invNo: b.supplierInvoiceNo, invDate: b.supplierInvoiceDate, billDate: b.billDate, delAmt: b.totals.deliveryPaise ? rs(b.totals.deliveryPaise) : '', delGst: String((b.totals.deliveryGstRateBp ?? 1800) / 100), paid: b.paidAtEntryPaise ? rs(b.paidAtEntryPaise) : '' });
+    })().catch((e: unknown) => fail(errText(e)));
+  }, [draftId]);
 
   const addItem = (item: ItemRow): void => {
     void run(async () => {
@@ -92,7 +108,7 @@ function PurchaseEditor({ user, onClose }: { user: User; onClose: () => void }):
   }
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button onClick={onClose}>Back</button><h1 style={{ margin: 0 }}>New purchase</h1></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><button onClick={onClose}>Back</button><h1 style={{ margin: 0 }}>{id ? 'Edit draft purchase' : 'New purchase'}</h1></div>
       <div className="editor" style={{ marginTop: 14 }}>
         <div>
           <div className="form" style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr' }}>
@@ -134,13 +150,16 @@ function PurchaseEditor({ user, onClose }: { user: User; onClose: () => void }):
             <div className="row big"><span>Total</span><span>Rs. {formatINR(preview.totals.totalPaise)}</span></div>
           </>) : <p className="muted">{built.why || prevErr || 'Working it out…'}</p>}
           {!preview && prevErr && <div className="err">{prevErr}</div>}
-          <Err text={st.error} />
+          <Err text={st.error} /><Msg m={msg} />
           <div className="actions">
             <button className="primary" disabled={st.busy || !built.input} onClick={() => void run(async () => {
               if (!built.input) return;
-              const saved = await call<PBill>('purchases.saveDraft', built.input);
+              const saved = await call<PBill>('purchases.saveDraft', { ...(id ? { id } : {}), ...built.input });
+              setId(saved.id);
               setDone(await call<PBill>('purchases.confirm', saved.id, { updateItemPurchaseRates: updateRates }));
             })}>Enter purchase</button>
+            <button disabled={st.busy || !built.input} onClick={() => void run(async () => { if (!built.input) return; const saved = await call<PBill>('purchases.saveDraft', { ...(id ? { id } : {}), ...built.input }); setId(saved.id); setMsg({ ok: true, text: 'Draft saved. You can finish it later from the purchase list.' }); })}>Save draft</button>
+            {id && <button disabled={st.busy} onClick={() => { if (window.confirm('Delete this draft?')) void run(async () => { await call('purchases.deleteDraft', id); onClose(); }); }}>Delete draft</button>}
           </div>
         </div>
       </div>
@@ -201,20 +220,20 @@ function PurchaseView({ id, user, onClose, onChanged }: { id: number; user: User
 
 export function Purchases({ user }: { user: User }): ReactNode {
   const [q, setQ] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<{ id: number | null } | null>(null);
   const [view, setView] = useState<number | null>(null);
   const { data, error, reload } = useLoad<{ rows: { id: number; billNo: string | null; status: string; billDate: string; supplierName: string; supplierInvoiceNo: string; totalPaise: number; outstandingPaise: number | null; goodsPending: boolean }[] }>('purchases.list', { search: q });
-  if (editing) return <PurchaseEditor user={user} onClose={() => { setEditing(false); reload(); }} />;
+  if (editing) return <PurchaseEditor user={user} draftId={editing.id} onClose={() => { setEditing(null); reload(); }} />;
   return (
     <>
       <h1>Purchase bills</h1>
-      <Search value={q} onChange={setQ}>{can(user, 'purchase.create') && <button className="primary" style={{ marginLeft: 'auto' }} onClick={() => setEditing(true)}>New purchase</button>}</Search>
+      <Search value={q} onChange={setQ}>{can(user, 'purchase.create') && <button className="primary" style={{ marginLeft: 'auto' }} onClick={() => setEditing({ id: null })}>New purchase</button>}</Search>
       <Err text={error} />
       <table><thead><tr><th>Our no.</th><th>Date</th><th>Supplier</th><th>Their invoice</th><th className="r">Total</th><th className="r">Still to pay</th><th>Status</th><th /></tr></thead><tbody>
         {data?.rows.map((b) => (
           <tr key={b.id}><td>{b.billNo ?? 'DRAFT'}</td><td>{displayDate(b.billDate)}</td><td>{b.supplierName}</td><td>{b.supplierInvoiceNo}</td><td className="r">{formatINR(b.totalPaise)}</td><td className="r">{b.outstandingPaise === null ? '' : formatINR(b.outstandingPaise)}</td>
             <td>{b.status === 'CANCELLED' ? <span className="chip bad">cancelled</span> : b.status === 'DRAFT' ? <span className="chip low">draft</span> : b.goodsPending ? <span className="chip low">goods awaited</span> : ''}</td>
-            <td><button onClick={() => setView(b.id)}>Open</button></td></tr>
+            <td><button onClick={() => (b.status === 'DRAFT' ? setEditing({ id: b.id }) : setView(b.id))}>Open</button></td></tr>
         ))}
         {data && data.rows.length === 0 && <tr><td colSpan={8} className="muted">No purchases yet.</td></tr>}
       </tbody></table>
