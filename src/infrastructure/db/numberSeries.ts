@@ -1,7 +1,7 @@
 import { formatBillNo } from '../../domain/billNumber';
 import { assertInTransaction, type TxContext } from './unitOfWork';
 
-export type NumberSeriesName = 'SALE' | 'PURCHASE' | 'RECEIPT' | 'SUPPLIER_RECEIPT';
+export type NumberSeriesName = 'SALE' | 'PURCHASE' | 'RECEIPT' | 'SUPPLIER_RECEIPT' | 'CREDIT_NOTE';
 
 /**
  * Take the next number in a (series, financial year). Must run inside the same transaction as the bill it numbers:

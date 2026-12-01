@@ -14,6 +14,7 @@ import { PrintService } from './print/printService';
 import { PurchaseService } from './purchases/purchaseService';
 import { SupplierPaymentService } from './purchases/supplierPaymentService';
 import { ReportService } from './reports/reportService';
+import { CreditNoteService } from './sales/creditNoteService';
 import { PaymentService } from './sales/paymentService';
 import { SaleService } from './sales/saleService';
 import { SettingsService } from './settings/settingsService';
@@ -37,14 +38,15 @@ export function createServices(o: CreateServicesOptions) {
   const customers = new CustomerService(o.db, auth, clock);
   const suppliers = new SupplierService(o.db, auth, clock);
   const sales = new SaleService(o.db, auth, clock);
+  const creditNotes = new CreditNoteService(o.db, auth, clock);
   const payments = new PaymentService(o.db, auth, clock);
   const purchases = new PurchaseService(o.db, auth, clock);
   const supplierPayments = new SupplierPaymentService(o.db, auth, clock);
   const settings = new SettingsService(o.db, auth, clock);
   const reports = new ReportService(o.db, auth, clock);
-  const print = new PrintService(o.db, auth, { sales, customers, items, stock, reports }, clock);
+  const print = new PrintService(o.db, auth, { sales, customers, items, stock, reports, creditNotes }, clock);
   const backup = o.backup ? new BackupService(o.db, auth, { ...o.backup, clock }) : null;
-  return { clock, sessions, auth, users, items, stock, customers, suppliers, sales, payments, purchases, supplierPayments, settings, reports, print, backup };
+  return { clock, sessions, auth, users, items, stock, customers, suppliers, sales, creditNotes, payments, purchases, supplierPayments, settings, reports, print, backup };
 }
 
 export type AppServices = ReturnType<typeof createServices>;

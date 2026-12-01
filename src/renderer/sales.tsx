@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { ApiError, call, can, errText, type User } from './api';
+import { CreditNotesList, CreditNoteView, ReturnForm } from './creditNotes';
 import { PartyForm } from './parties';
 import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useFields, useLoad, type ItemRow } from './ui';
 
@@ -15,6 +16,7 @@ interface Bill {
   id: number; billNo: string | null; status: string; invoiceDate: string; orderNo: string | null; transportMode: string | null; vehicleNo: string | null; placeOfSupply: string | null; notes: string | null;
   customer: { id: number; name: string; address: string | null; gstinDisplay: string }; taxType: string;
   lines: { lineNo: number; itemId: number; description: string; hsn: string | null; qtyMilli: number; uomLabel: string; ratePaise: number; discountPaise: number; taxablePaise: number; gstRateBp: number; totalPaise: number; belowCost: boolean; listRatePaise: number; rateChanged: boolean }[];
+  creditedPaise: number; creditNotes: { id: number; noteNo: string; noteDate: string; totalPaise: number; status: string }[];
   totals: Totals & { deliveryGstRateBp: number }; receivedAtSalePaise: number; paymentMethod: string | null; outstandingPaise: number | null; paymentStatus: string | null;
   payments: { receiptNo: string; paidOn: string; method: string; amountPaise: number; reversed: boolean }[]; cancelReason: string | null;
 }
@@ -230,6 +232,8 @@ function BillView({ id, user, onClose, onChanged, onEdit }: { id: number; user: 
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pay, setPay] = useState('');
   const [method, setMethod] = useState('');
+  const [returning, setReturning] = useState(false);
+  const [openNote, setOpenNote] = useState<number | null>(null);
   const refresh = (): void => { reload(); onChanged(); };
   return (
     <Modal wide title={b ? `${b.billNo ?? 'Draft'} · ${b.customer.name}` : 'Loading…'} onClose={onClose}>
@@ -241,7 +245,8 @@ function BillView({ id, user, onClose, onChanged, onEdit }: { id: number; user: 
         </tbody></table>
         <div className="card totals" style={{ maxWidth: 360, marginLeft: 'auto', marginTop: 12 }}><TotalsBox t={b.totals} taxType={b.taxType} /></div>
         {b.status === 'CONFIRMED' && (<>
-          <p>Paid so far: <b>Rs. {formatINR(b.totals.totalPaise - (b.outstandingPaise ?? 0))}</b> · Still to pay: <b>Rs. {formatINR(b.outstandingPaise ?? 0)}</b></p>
+          <p>Paid so far: <b>Rs. {formatINR(b.payments.filter((p) => !p.reversed).reduce((t, p) => t + p.amountPaise, 0))}</b>{b.creditedPaise > 0 && <> · Credited for returned goods: <b>Rs. {formatINR(b.creditedPaise)}</b></>} · Still to pay: <b>Rs. {formatINR(b.outstandingPaise ?? 0)}</b></p>
+          {b.creditNotes.length > 0 && <p>Credit notes: {b.creditNotes.map((n) => (<button key={n.id} className="link" style={{ marginRight: 12 }} onClick={() => setOpenNote(n.id)}>{n.noteNo} (Rs. {formatINR(n.totalPaise)}){n.status === 'CANCELLED' ? ' cancelled' : ''}</button>))}</p>}
           {b.payments.length > 0 && <table className="tight" style={{ maxWidth: 560 }}><tbody>{b.payments.map((p) => (<tr key={p.receiptNo}><td>{p.receiptNo}</td><td>{displayDate(p.paidOn)}</td><td>{p.method}</td><td className="r">{formatINR(p.amountPaise)}</td><td>{p.reversed ? <span className="chip bad">reversed</span> : ''}</td></tr>))}</tbody></table>}
           {(b.outstandingPaise ?? 0) > 0 && can(user, 'payment.record') && (
             <div className="actions" style={{ alignItems: 'flex-end' }}>
@@ -261,11 +266,14 @@ function BillView({ id, user, onClose, onChanged, onEdit }: { id: number; user: 
           {b.status === 'DRAFT' && <button className="primary" onClick={() => onEdit(b.id)}>Open draft</button>}
           {b.status !== 'DRAFT' && <button className="primary" onClick={() => void call('print.invoicePrint', b.id).catch((e: unknown) => setMsg({ ok: false, text: errText(e) }))}>Print invoice</button>}
           <button onClick={() => void call<{ saved: boolean; path?: string }>('print.invoicePdf', b.id).then((r) => setMsg(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null), (e: unknown) => setMsg({ ok: false, text: errText(e) }))}>Save as PDF</button>
+          {b.status === 'CONFIRMED' && can(user, 'creditnote.issue') && <button onClick={() => setReturning(true)}>Goods returned (credit note)</button>}
           {b.status === 'CONFIRMED' && can(user, 'bill.cancel') && <button onClick={() => { const why = window.prompt('Why is this bill being cancelled? (required)'); if (why) void run(async () => { await call('sales.cancel', b.id, why); refresh(); }); }}>Cancel this bill</button>}
         </div>
         <Msg m={msg} />
-        {b.status === 'CONFIRMED' && <p className="muted">An issued bill is never edited. To correct one, cancel it (any payments recorded against it must be reversed first) and issue a new bill.</p>}
+        {b.status === 'CONFIRMED' && <p className="muted">An issued bill is never edited. If the customer sent goods back, use "Goods returned". To correct a mistake, cancel the bill (payments and credit notes against it must be reversed or cancelled first) and issue a new one.</p>}
       </>)}
+      {returning && <ReturnForm billId={id} onClose={() => setReturning(false)} onIssued={() => { setReturning(false); refresh(); }} />}
+      {openNote !== null && <CreditNoteView id={openNote} user={user} onClose={() => setOpenNote(null)} onChanged={refresh} />}
     </Modal>
   );
 }
@@ -274,11 +282,14 @@ export function Sales({ user }: { user: User }): ReactNode {
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<{ edit: boolean; id: number | null }>({ edit: false, id: null });
   const [view, setView] = useState<number | null>(null);
+  const [tab, setTab] = useState<'bills' | 'notes'>('bills');
   const { data, error, reload } = useLoad<{ rows: { id: number; billNo: string | null; status: string; invoiceDate: string; customerName: string; totalPaise: number; outstandingPaise: number | null }[] }>('sales.list', { search: q });
   if (mode.edit) return <SaleEditor user={user} draftId={mode.id} onClose={() => { setMode({ edit: false, id: null }); reload(); }} />;
   return (
     <>
       <h1>Sale bills</h1>
+      <div className="tabs"><button className={tab === 'bills' ? 'on' : ''} onClick={() => setTab('bills')}>Bills</button><button className={tab === 'notes' ? 'on' : ''} onClick={() => setTab('notes')}>Credit notes (goods returned)</button></div>
+      {tab === 'notes' ? <CreditNotesList user={user} /> : (<>
       <Search value={q} onChange={setQ}>{can(user, 'sale.create') && <button className="primary" style={{ marginLeft: 'auto' }} onClick={() => setMode({ edit: true, id: null })}>New bill</button>}</Search>
       <Err text={error} />
       <table><thead><tr><th>Bill</th><th>Date</th><th>Customer</th><th className="r">Total</th><th className="r">Still to pay</th><th>Status</th><th /></tr></thead><tbody>
@@ -289,6 +300,7 @@ export function Sales({ user }: { user: User }): ReactNode {
         ))}
         {data && data.rows.length === 0 && <tr><td colSpan={7} className="muted">No bills yet. Click "New bill" to make your first one.</td></tr>}
       </tbody></table>
+      </>)}
       {view !== null && <BillView id={view} user={user} onClose={() => setView(null)} onChanged={reload} onEdit={(id) => { setView(null); setMode({ edit: true, id }); }} />}
     </>
   );

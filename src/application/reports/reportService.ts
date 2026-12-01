@@ -21,7 +21,8 @@ export type ReportRequest =
   | ({ report: 'CUSTOMER_HISTORY'; customerId: number } & DateRange)
   | ({ report: 'SALES_AND_PURCHASES'; groupBy?: 'day' | 'month' | 'total' } & DateRange)
   | ({ report: 'LOW_MOVEMENT'; maxSoldMilli?: number; onlyInStock?: boolean } & DateRange)
-  | ({ report: 'PURCHASES_BY_SUPPLIER' } & DateRange);
+  | ({ report: 'PURCHASES_BY_SUPPLIER' } & DateRange)
+  | ({ report: 'CREDIT_NOTES' } & DateRange);
 
 // ---------------------------------------------------------------- result types
 export interface BestSellerRow {
@@ -423,6 +424,24 @@ export class ReportService {
             { header: 'Paid in period (Rs.)', kind: 'money' }, { header: 'Owed now (Rs.)', kind: 'money' }],
           rows: rows.map((x) => [x.name, x.billCount, x.taxablePaise, x.taxPaise, x.totalPaise, x.paidInPeriodPaise, x.owedNowPaise]),
           totalsRow: ['Total', sum((x) => x.billCount), sum((x) => x.taxablePaise), sum((x) => x.taxPaise), sum((x) => x.totalPaise), sum((x) => x.paidInPeriodPaise), sum((x) => x.owedNowPaise)],
+        };
+      }
+      case 'CREDIT_NOTES': {
+        this.auth.authorize(token, 'report.view');
+        checkRange(req);
+        const r = rangeSql('n.note_date', req);
+        const rows = this.db
+          .prepare(`SELECT n.note_no AS no, n.note_date AS date, b.bill_no AS bill, b.cust_name AS cust, COALESCE(b.cust_gstin, '') AS gstin, n.taxable_paise AS taxable, n.cgst_paise AS cgst, n.sgst_paise AS sgst,
+              n.igst_paise AS igst, n.total_paise AS total, n.refund_paise AS refund
+            FROM credit_note n JOIN sale_bill b ON b.id = n.sale_bill_id WHERE n.status = 'ISSUED'${r.sql} ORDER BY n.note_date, n.id`)
+          .all(...r.params) as { no: string; date: string; bill: string; cust: string; gstin: string; taxable: number; cgst: number; sgst: number; igst: number; total: number; refund: number }[];
+        const sum = (f: (x: (typeof rows)[number]) => number): number => rows.reduce((s, x) => s + f(x), 0);
+        return {
+          title: 'Credit notes (goods returned)', subtitle: [`Period: ${range}`, 'Credit notes issued in the period. Cancelled credit notes are not listed. Net sales = sales minus these.'],
+          columns: [{ header: 'Credit note', kind: 'text' }, { header: 'Date', kind: 'date' }, { header: 'Against invoice', kind: 'text' }, { header: 'Customer', kind: 'text' }, { header: 'GSTIN', kind: 'text' },
+            { header: 'Before tax (Rs.)', kind: 'money' }, { header: 'CGST (Rs.)', kind: 'money' }, { header: 'SGST (Rs.)', kind: 'money' }, { header: 'IGST (Rs.)', kind: 'money' }, { header: 'Total (Rs.)', kind: 'money' }, { header: 'Refunded (Rs.)', kind: 'money' }],
+          rows: rows.map((x) => [x.no, x.date, x.bill, x.cust, x.gstin, x.taxable, x.cgst, x.sgst, x.igst, x.total, x.refund]),
+          totalsRow: ['Total', '', '', '', '', sum((x) => x.taxable), sum((x) => x.cgst), sum((x) => x.sgst), sum((x) => x.igst), sum((x) => x.total), sum((x) => x.refund)],
         };
       }
     }

@@ -1,7 +1,7 @@
 import type { Db } from './connection';
 
 export interface ReconcileIssue {
-  kind: 'ITEM_QTY' | 'CUSTOMER_BALANCE' | 'SUPPLIER_BALANCE' | 'PAYMENT_OVER_ALLOCATED' | 'BILL_OVER_PAID' | 'PURCHASE_OVER_RECEIVED';
+  kind: 'ITEM_QTY' | 'CUSTOMER_BALANCE' | 'SUPPLIER_BALANCE' | 'PAYMENT_OVER_ALLOCATED' | 'BILL_OVER_PAID' | 'PURCHASE_OVER_RECEIVED' | 'CREDIT_NOTE_OVER_RETURNED';
   id: number;
   label: string;
   cached: number;
@@ -49,5 +49,10 @@ export function reconcile(db: Db): ReconcileIssue[] {
     SELECT l.id AS id, COALESCE(b.bill_no, '') || ' line ' || l.line_no AS label, l.ordered_qty_milli AS cached, COALESCE(SUM(r.qty_milli), 0) AS ledger
     FROM purchase_bill_line l JOIN purchase_bill b ON b.id = l.bill_id JOIN purchase_receipt r ON r.bill_id = l.bill_id AND r.line_no = l.line_no
     WHERE b.status = 'CONFIRMED' GROUP BY l.id HAVING ledger > cached`);
+  // goods cannot be taken back for more than were sold
+  check('CREDIT_NOTE_OVER_RETURNED', ['sale_bill_line', 'credit_note_line', 'credit_note'], `
+    SELECT l.id AS id, 'bill line ' || l.line_no AS label, l.qty_milli AS cached, COALESCE(SUM(x.qty_milli), 0) AS ledger
+    FROM sale_bill_line l JOIN credit_note_line x ON x.sale_line_id = l.id JOIN credit_note n ON n.id = x.credit_note_id AND n.status = 'ISSUED'
+    GROUP BY l.id HAVING ledger > cached`);
   return issues;
 }

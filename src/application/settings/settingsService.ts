@@ -32,6 +32,7 @@ export interface AppSettings {
   invoiceDeclaration: string; // the "Certified that..." sentence
   invoiceCopies: string[]; // one printed page per label, e.g. Original / Duplicate / Triplicate; empty = a single page with no copy label
   receiptPrefix: string;
+  creditNotePrefix: string; // credit notes for returned goods
   purchasePrefix: string; // internal purchase bill numbers (not a legal series); defaults to PB
   supplierReceiptPrefix: string; // numbers for payments made to suppliers; defaults to SP
   roundOff: RoundOffMode;
@@ -61,6 +62,7 @@ const KEY = {
   invoiceDeclaration: 'invoice.declaration',
   invoiceCopies: 'invoice.copies',
   receiptPrefix: 'receipt.prefix',
+  creditNotePrefix: 'credit_note.prefix',
   purchasePrefix: 'purchase.prefix',
   supplierReceiptPrefix: 'supplier_receipt.prefix',
   roundOff: 'invoice.round_off',
@@ -106,6 +108,7 @@ export function readSettings(db: Db): AppSettings {
     invoiceDeclaration: m.get(KEY.invoiceDeclaration) ?? DEFAULT_DECLARATION,
     invoiceCopies: stringList(m.get(KEY.invoiceCopies), DEFAULT_INVOICE_COPIES, true),
     receiptPrefix: m.get(KEY.receiptPrefix) ?? 'RC',
+    creditNotePrefix: m.get(KEY.creditNotePrefix) ?? 'CN',
     purchasePrefix: m.get(KEY.purchasePrefix) ?? 'PB',
     supplierReceiptPrefix: m.get(KEY.supplierReceiptPrefix) ?? 'SP',
     roundOff: m.get(KEY.roundOff) === 'NONE' ? 'NONE' : 'NEAREST_RUPEE',
@@ -212,7 +215,7 @@ export class SettingsService {
       p.require(false, `the business state (${state}) does not match the GSTIN, which is for ${stateFromGstin(effectiveGstin)?.name ?? 'another state'}`);
     }
 
-    for (const k of ['invoicePrefix', 'receiptPrefix', 'purchasePrefix', 'supplierReceiptPrefix'] as const) {
+    for (const k of ['invoicePrefix', 'receiptPrefix', 'purchasePrefix', 'supplierReceiptPrefix', 'creditNotePrefix'] as const) {
       const v = patch[k];
       if (v !== undefined) {
         p.require(/^[A-Za-z0-9]{1,6}$/.test(v.trim()), `${k} must be 1 to 6 letters or digits`);

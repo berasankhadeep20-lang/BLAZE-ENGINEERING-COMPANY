@@ -85,6 +85,9 @@ const CUSTOMER_RULES = {
   PAYMENT_REVERSAL: '+',
   ADJUSTMENT: 'any',
   OPENING: 'any',
+  CREDIT_NOTE: '-', // goods returned: dues fall by the credit note total
+  CREDIT_NOTE_CANCEL: '+',
+  REFUND: '+', // cash paid back to the customer
 } as const satisfies Record<string, SignRule>;
 
 export type CustomerEntryType = keyof typeof CUSTOMER_RULES;

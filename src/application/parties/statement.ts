@@ -25,6 +25,7 @@ export interface Statement {
 const LABELS: Record<string, string> = {
   SALE: 'Sale', PURCHASE: 'Purchase', PAYMENT: 'Payment', SALE_CANCEL: 'Sale cancelled', PURCHASE_CANCEL: 'Purchase cancelled',
   PAYMENT_REVERSAL: 'Payment reversed', ADJUSTMENT: 'Adjustment', OPENING: 'Opening balance',
+  CREDIT_NOTE: 'Credit note (goods returned)', CREDIT_NOTE_CANCEL: 'Credit note cancelled', REFUND: 'Refund paid',
 };
 
 export type LedgerKind = 'customer' | 'supplier';

@@ -31,22 +31,36 @@ Written for the shop, in plain words. Everything here is done inside the program
 
 **Reports**: best sellers, sales and purchases by day or month, what a customer has bought, items that are not selling, purchases by supplier. Each can be saved as PDF or opened in Excel. Inventory and Customers also have printable lists (stock list, who owes what).
 
-## 3. Mistakes
-- **A wrong bill cannot be edited.** Open it and click **Cancel this bill** (give a reason). If a payment was recorded against it, reverse that payment first. Then make the bill again. Cancelling returns the stock.
+## 3. Goods sent back by a customer (credit notes)
+When a customer returns goods, do **not** cancel the bill. Issue a **credit note**, the document GST expects for returns.
+1. Sale bills, open the bill, click **Goods returned (credit note)**.
+2. Tick the items that came back and type how many. Tick **Yes, back in stock** only for goods you can sell again; broken or unusable goods are not added back to stock.
+3. Type the reason (it is printed on the credit note).
+4. Look at the right-hand box: it shows the credit note total, with the tax reversed at the same rate as on the invoice, and how much the bill still owes afterwards.
+5. **Money.** If the customer had **not** paid yet, the credit simply reduces what they owe. If they **had** already paid, the program tells you how much you must hand back in cash; type it in (and how you paid it) before you can issue the credit note.
+6. Click **Issue credit note**, then **Print credit note** or **Save as PDF**.
+
+Credit notes are numbered separately (CN and the year, for example CN260001). They are listed under Sale bills, then the **Credit notes** tab, and in Reports as **Credit notes (goods returned)**, which your accountant will want. Your sales reports show what you billed; subtract the credit notes for net sales.
+If you issue one by mistake, open it and click **Cancel this credit note** (the stock is taken out again, and the customer owes the amount again; if you had refunded cash, they owe that back).
+Check with your accountant how credit notes should be reported in your GST returns.
+
+## 4. Other mistakes
+- **A wrong bill cannot be edited.** Open it and click **Cancel this bill** (give a reason). If a payment was recorded against it, reverse that payment first; if credit notes were issued against it, cancel them first. Then make the bill again. Cancelling returns the stock.
 - **A cheque bounced**: open the customer's statement and click **Reverse** next to that payment.
 - **Wrong stock figure**: use **Stock** on the item (never edit by guessing).
+- **Giving someone the permission to issue credit notes**: Users and permissions, tick *Issue a credit note*. It is not given to employees by default, because it moves money.
 
-## 4. Other people using the program
+## 5. Other people using the program
 The owner opens **Users and permissions**, adds each person, gives a temporary password, and ticks exactly what they may do. They choose their own password the first time they sign in. Everything people do is recorded under their name. Customers added by an employee wait for the owner's approval before a bill can be issued to them (the owner approves them on the Customers screen).
 
-## 5. Backups: the part that matters most
+## 6. Backups: the part that matters most
 - Keep backups on a USB drive, and keep a second copy somewhere else (for example at home). The computer can fail, be stolen or catch a virus.
 - A backup is only reported as saved after the program has read it back and checked it. If a backup fails you will see a red message on the dashboard. Do not ignore it.
 - A backup contains all your business data and the password hashes, and it is not locked with a password. Keep the drive safe (Windows BitLocker can lock it).
 - **Restoring** (Backup screen, **Choose a backup file**) puts everything back as it was on the day of the backup. Anything recorded since is lost, so the program shows exactly what will change and asks you to confirm. It saves your current data first, so a restore can itself be undone.
 - Try a restore once on a spare computer, so you know it works before you need it.
 
-## 6. If something goes wrong
+## 7. If something goes wrong
 - **Forgot the owner password**: on the sign-in screen click *Forgot the owner password?* and use the recovery code.
 - **Forgot an employee's password**: the owner opens Users and permissions and clicks **Reset password**.
 - **The program shows an error you do not understand**: note what you were doing. Details are saved in `%APPDATA%\Blaze Billing\blaze.log`. Send that file to whoever looks after the program.

@@ -28,10 +28,11 @@ export interface PaymentTxResult {
   unallocatedPaise: number;
 }
 
-/** Total of a bill minus the allocations of payments that have not been reversed. */
-export const OUTSTANDING_SQL = `b.total_paise - COALESCE((
+/** What a bill still owes: its total minus payments (not reversed) and credit notes (not cancelled), never below zero. */
+export const OUTSTANDING_SQL = `MAX(0, b.total_paise - COALESCE((
   SELECT SUM(a.amount_paise) FROM payment_allocation a JOIN customer_payment p ON p.id = a.payment_id
-  WHERE a.sale_bill_id = b.id AND p.is_reversed = 0), 0)`;
+  WHERE a.sale_bill_id = b.id AND p.is_reversed = 0), 0) - COALESCE((
+  SELECT SUM(n.total_paise) FROM credit_note n WHERE n.sale_bill_id = b.id AND n.status = 'ISSUED'), 0))`;
 
 export function billOutstanding(db: Db, billId: number): number {
   const row = db.prepare(`SELECT ${OUTSTANDING_SQL} AS outstanding FROM sale_bill b WHERE b.id = ?`).get(billId) as { outstanding: number } | undefined;

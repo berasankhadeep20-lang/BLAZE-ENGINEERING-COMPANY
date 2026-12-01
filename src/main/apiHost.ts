@@ -17,6 +17,7 @@ export interface HostHooks {
   chooseFolder(): Promise<string | null>;
   saveInvoicePdf(billId: number): Promise<{ saved: boolean; path?: string }>;
   printInvoice(billId: number): Promise<{ printed: boolean }>;
+  printHtml(html: string): Promise<{ printed: boolean }>;
   chooseBackupFile(): Promise<string | null>;
   chooseLogoFile(): Promise<Uint8Array | null>;
   saveTextFile(defaultName: string, content: string): Promise<{ saved: boolean; path?: string }>;
@@ -248,6 +249,25 @@ const METHODS = {
   'customers.saveDuesCsv': auth((c, f: object | undefined) => c.host.hooks.saveTextFile('Customer-dues.csv', c.s.customers.exportDuesCsv(c.token, (f ?? {}) as never))),
   'customers.saveStatementCsv': auth((c, id: number) => c.host.hooks.saveTextFile(`Statement-${safeFileName(c.s.customers.get(c.token, id).name)}.csv`, c.s.customers.exportStatementCsv(c.token, id))),
   'suppliers.saveStatementCsv': auth((c, id: number) => c.host.hooks.saveTextFile(`Statement-${safeFileName(c.s.suppliers.get(c.token, id).name)}.csv`, c.s.suppliers.exportStatementCsv(c.token, id))),
+  // ---- credit notes (goods returned)
+  'creditNotes.returnable': auth((c, billId: number) => c.s.creditNotes.returnable(c.token, billId)),
+  'creditNotes.preview': auth((c, input: object) => c.s.creditNotes.preview(c.token, input as never)),
+  'creditNotes.issue': auth((c, input: object) => c.s.creditNotes.issue(c.token, input as never)),
+  'creditNotes.cancel': auth((c, id: number, reason: string) => c.s.creditNotes.cancel(c.token, id, reason)),
+  'creditNotes.get': auth((c, id: number) => c.s.creditNotes.get(c.token, id)),
+  'creditNotes.list': auth((c, f: object | undefined) => c.s.creditNotes.list(c.token, (f ?? {}) as never)),
+  'print.creditNotePdf': auth(async (c, id: number) => {
+    const r = c.s.print.creditNote(c.token, id);
+    const out = await c.host.hooks.savePdf(r.html, r.fileName);
+    if (out.saved) c.s.print.recordCreditNotePrint(c.token, id, 'PDF', r.copies);
+    return out;
+  }),
+  'print.creditNotePrint': auth(async (c, id: number) => {
+    const r = c.s.print.creditNote(c.token, id);
+    const out = await c.host.hooks.printHtml(r.html);
+    if (out.printed) c.s.print.recordCreditNotePrint(c.token, id, 'PRINT', r.copies);
+    return out;
+  }),
   // ---- backup
   'backup.status': auth((c) => (c.s.backup ? c.s.backup.status(c.token) : null)),
   'backup.history': auth((c) => (c.s.backup ? c.s.backup.history(c.token, 10) : [])),

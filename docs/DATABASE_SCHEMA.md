@@ -50,6 +50,9 @@ Unique partial indexes on `customer.gstin` and `supplier.gstin` (blank GSTINs ar
 ## Backup and demo markers (M9)
 No new tables. `backup_log` records verified backups (MANUAL, PRE_RESTORE, PRE_MIGRATION). `app_setting` key `app.mode` = `DEMO` marks a demo database and is never present in real data. Settings `backup.folder` and `backup.reminder_days` were added.
 
+## Credit notes (migration 005)
+`credit_note` (one per return: number, the bill it reverses, totals, refund, status) and `credit_note_line` (frozen copies of what was returned, with the original line it came from and whether it went back into stock). Guard triggers: a credit note is never deleted or edited (only cancelled, with a reason), lines are frozen, and the database refuses to take back more than was sold. `customer_ledger` gained the entry types `CREDIT_NOTE`, `CREDIT_NOTE_CANCEL` and `REFUND`, and `number_series` the series `CREDIT_NOTE` (both tables rebuilt inside the migration; rows and append-only triggers preserved). A bill's outstanding amount is now total - payments - credit notes, never below zero. See ADR 0012.
+
 ## Known follow-ups
 - Negative-stock override: not possible in v1 (CHECK constraint); see ADR 0002.
 - Legacy opening balances/stock must be imported as OPENING ledger entries so `reconcile()` stays clean.

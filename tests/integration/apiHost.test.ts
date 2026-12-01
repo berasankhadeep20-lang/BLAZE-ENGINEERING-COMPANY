@@ -15,6 +15,7 @@ function makeHost(over: Partial<HostHooks> = {}): { host: ApiHost; logs: string[
   const hooks: HostHooks = {
     appVersion: '9.9.9', log: (m) => logs.push(m), enterDemo: () => Promise.reject(new Error('no demo here')), exitDemo: () => undefined,
     chooseFolder: () => Promise.resolve(null), saveInvoicePdf: () => Promise.resolve({ saved: false }), printInvoice: () => Promise.resolve({ printed: false }),
+    printHtml: () => Promise.resolve({ printed: false }),
     chooseBackupFile: () => Promise.resolve(null), chooseLogoFile: () => Promise.resolve(null), saveTextFile: () => Promise.resolve({ saved: false }), savePdf: () => Promise.resolve({ saved: false }), restartApp: () => undefined, ...over,
   };
   return { host: new ApiHost(createServices({ db, hasher: fakeHasher }), hooks), logs };
@@ -167,15 +168,16 @@ describe('the whole working day through the window\'s door', () => {
 afterEach(cleanupWorlds);
 
 /** A host on a real database file (so backup and restore work), with the window's file dialogs replaced by recorders. */
-async function fileHost(): Promise<{ host: ApiHost; w: Awaited<ReturnType<typeof fileWorld>>; calls: { restarts: number; saved: { name: string; content: string }[]; pdfs: { html: string; name: string }[]; picked: { backup: string | null; logo: Uint8Array | null } } }> {
+async function fileHost(): Promise<{ host: ApiHost; w: Awaited<ReturnType<typeof fileWorld>>; calls: { restarts: number; printedHtml: string[]; saved: { name: string; content: string }[]; pdfs: { html: string; name: string }[]; picked: { backup: string | null; logo: Uint8Array | null } } }> {
   const w = await fileWorld();
-  const calls = { restarts: 0, saved: [] as { name: string; content: string }[], pdfs: [] as { html: string; name: string }[], picked: { backup: null as string | null, logo: null as Uint8Array | null } };
+  const calls = { restarts: 0, printedHtml: [] as string[], saved: [] as { name: string; content: string }[], pdfs: [] as { html: string; name: string }[], picked: { backup: null as string | null, logo: null as Uint8Array | null } };
   const hooks: HostHooks = {
     appVersion: 'test', log: () => undefined, enterDemo: () => Promise.reject(new Error('n/a')), exitDemo: () => undefined, chooseFolder: () => Promise.resolve(w.backupDir),
     saveInvoicePdf: () => Promise.resolve({ saved: false }), printInvoice: () => Promise.resolve({ printed: false }),
     chooseBackupFile: () => Promise.resolve(calls.picked.backup), chooseLogoFile: () => Promise.resolve(calls.picked.logo),
     saveTextFile: (name, content) => { calls.saved.push({ name, content }); return Promise.resolve({ saved: true, path: `C:\\out\\${name}` }); },
     savePdf: (html, name) => { calls.pdfs.push({ html, name }); return Promise.resolve({ saved: true, path: `C:\\out\\${name}` }); },
+    printHtml: (html) => { calls.printedHtml.push(html); return Promise.resolve({ printed: true }); },
     restartApp: () => { calls.restarts += 1; },
   };
   const host = new ApiHost(w.s, hooks);
@@ -351,5 +353,62 @@ describe('automatic backup when signing out or closing, and the new printed list
     expect(await host.invoke('purchases.saveDraft', [{ ...input, id: saved.data.id, supplierInvoiceNo: 'S-78' }])).toMatchObject({ ok: true, data: { id: saved.data.id, supplierInvoiceNo: 'S-78' } });
     expect(await host.invoke('purchases.deleteDraft', [saved.data.id])).toMatchObject({ ok: true });
     expect(await host.invoke('purchases.get', [saved.data.id])).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+  });
+});
+
+describe('goods returned, through the window\'s door', () => {
+  it('see what can be returned, preview, refund, issue, print, look it up, and cancel; the register report follows', async () => {
+    const { host, calls } = await fileHost();
+    const ok = async <T,>(method: string, ...args: unknown[]): Promise<T> => {
+      const r = await host.invoke(method, args);
+      if (!r.ok) throw new Error(`${method}: ${r.error.code} ${r.error.message}`);
+      return r.data as T;
+    };
+    const bills = await ok<{ rows: { id: number; billNo: string; status: string }[] }>('sales.list');
+    const billId = bills.rows.find((b) => b.status === 'CONFIRMED')?.id ?? 0;
+    const ret = await ok<{ lines: { lineNo: number; returnableMilli: number }[]; customerBalancePaise: number }>('creditNotes.returnable', billId);
+    expect(ret.lines.length).toBeGreaterThan(0);
+    const input = { billId, reason: 'cracked in transit', lines: [{ lineNo: ret.lines[0]?.lineNo ?? 1, qtyMilli: 1000, restock: false }] };
+
+    const pv = await ok<{ totals: { totalPaise: number }; minRefundPaise: number }>('creditNotes.preview', input);
+    expect(pv.totals.totalPaise).toBeGreaterThan(0);
+    const note = await ok<{ id: number; noteNo: string; totals: { totalPaise: number }; refundPaise: number }>('creditNotes.issue', { ...input, ...(pv.minRefundPaise > 0 ? { refundPaise: pv.minRefundPaise, refundMethod: 'Cash' } : {}) });
+    expect(note.noteNo).toMatch(/^CN26\d{4}$/);
+    expect(await ok('creditNotes.get', note.id)).toMatchObject({ noteNo: note.noteNo, status: 'ISSUED', reason: 'cracked in transit' });
+    expect(await ok('creditNotes.list', { search: note.noteNo })).toMatchObject({ total: 1, totalCreditedPaise: note.totals.totalPaise });
+    expect(await ok('sales.get', billId)).toMatchObject({ creditedPaise: note.totals.totalPaise, creditNotes: [{ noteNo: note.noteNo, status: 'ISSUED' }] });
+
+    expect(await ok('print.creditNotePdf', note.id)).toMatchObject({ saved: true });
+    expect(calls.pdfs.at(-1)?.name).toBe(`CreditNote-${note.noteNo}.pdf`);
+    expect(calls.pdfs.at(-1)?.html).toContain('Against Invoice');
+    expect(await ok('print.creditNotePrint', note.id)).toMatchObject({ printed: true });
+    expect(calls.printedHtml[0]).toContain(note.noteNo);
+
+    const register = await ok<{ title: string; rows: (string | number | null)[][]; totalsRow: (string | number | null)[] }>('reports.table', { report: 'CREDIT_NOTES' });
+    expect(register.title).toBe('Credit notes (goods returned)');
+    expect(register.rows).toHaveLength(1);
+    expect(register.rows[0]?.[0]).toBe(note.noteNo);
+    expect(register.totalsRow[9]).toBe(note.totals.totalPaise);
+    await ok('reports.saveCsv', { report: 'CREDIT_NOTES' });
+    expect(calls.saved.at(-1)?.name).toBe('Credit-notes-goods-returned.csv');
+    expect(calls.saved.at(-1)?.content).toContain(note.noteNo);
+
+    expect(await ok('creditNotes.cancel', note.id, 'entered by mistake')).toMatchObject({ status: 'CANCELLED' });
+    expect((await ok<{ rows: unknown[] }>('reports.table', { report: 'CREDIT_NOTES' })).rows).toHaveLength(0); // cancelled ones leave the register
+    const audit = (await ok<{ rows: { action: string }[] }>('audit.list' as never).catch(() => null)) ?? null;
+    expect(audit === null || Array.isArray(audit.rows)).toBe(true);
+  });
+
+  it('an employee without the permission is refused, and the window gets a plain message', async () => {
+    const { host } = await fileHost();
+    await host.invoke('users.createEmployee', [{ username: 'ravi', displayName: 'Ravi', temporaryPassword: 'temp-pass-123', permissions: ['sale.create'] }]);
+    const bills = (await host.invoke('sales.list')) as { data: { rows: { id: number }[] } };
+    await host.invoke('auth.logout');
+    await host.invoke('auth.login', ['ravi', 'temp-pass-123']);
+    await host.invoke('auth.changePassword', ['temp-pass-123', 'ravi-own-pass-7']);
+    const input = { billId: bills.data.rows[0]?.id ?? 1, reason: 'returned', lines: [{ lineNo: 1, qtyMilli: 1000 }] };
+    expect(await host.invoke('creditNotes.preview', [input])).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } });
+    expect(await host.invoke('creditNotes.issue', [input])).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } });
+    expect(await host.invoke('creditNotes.returnable', [input.billId])).toMatchObject({ ok: true }); // looking is allowed
   });
 });

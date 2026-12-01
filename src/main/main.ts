@@ -99,6 +99,9 @@ function makeHooks(): HostHooks {
         app.exit(0);
       }, 400);
     },
+    async printHtml(html) {
+      return { printed: await printHtml(html) };
+    },
     async printInvoice(billId) {
       const s = host.activeServices();
       const token = host.sessionToken();

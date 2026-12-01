@@ -1,3 +1,4 @@
+import type { CreditNoteService } from '../sales/creditNoteService';
 import { formatINR, formatQty } from '../../domain/money';
 import { displayDate, displayDateTime, safeFileName } from '../../shared/format';
 import { systemClock, toLocalDateTime, type Clock } from '../../shared/clock';
@@ -10,7 +11,7 @@ import type { MovementFilters, StockService } from '../inventory/stockService';
 import type { CustomerService } from '../parties/customerService';
 import type { ReportRequest, ReportService } from '../reports/reportService';
 import { tableToReportInput } from '../reports/reportTable';
-import type { SaleService } from '../sales/saleService';
+import type { SaleBillDto, SaleService } from '../sales/saleService';
 import { readLogo, readSettings, type AppSettings } from '../settings/settingsService';
 import { renderInvoiceHtml, type InvoiceBusiness } from './invoiceHtml';
 import { renderReportHtml, type ReportColumn } from './reportHtml';
@@ -30,6 +31,7 @@ export interface PrintServices {
   items: ItemService;
   stock: StockService;
   reports: ReportService;
+  creditNotes: CreditNoteService;
 }
 
 const BUSINESS_FALLBACK = '(business name not set in Settings)';
@@ -82,6 +84,41 @@ export class PrintService {
     if (bill.status === 'CANCELLED') warnings.unshift('This bill is cancelled; the printout is watermarked CANCELLED.');
     const name = bill.billNo ?? `DRAFT-${String(bill.id)}`;
     return { html, title: `${settings.invoiceTitle} ${name}`, fileName: `${safeFileName(`Invoice-${name}`)}.pdf`, warnings, copies: labels };
+  }
+
+  /** The A4 credit note for goods a customer returned: the same layout as the invoice, referring to the invoice it reverses. */
+  creditNote(token: string, noteId: number): PrintResult {
+    const n = this.svc.creditNotes.get(token, noteId);
+    const settings = readSettings(this.db);
+    const labels = settings.invoiceCopies;
+    const bill: SaleBillDto = {
+      id: n.id, billNo: n.noteNo, status: n.status === 'CANCELLED' ? 'CANCELLED' : 'CONFIRMED', fy: n.fy, invoiceDate: n.noteDate, orderNo: null, orderDate: null, transportMode: null, vehicleNo: null,
+      supplyDate: null, placeOfSupply: n.placeOfSupply, customer: n.customer, taxType: n.taxType,
+      lines: n.lines.map((l) => ({
+        lineNo: l.lineNo, itemId: l.itemId, description: l.description, hsn: l.hsn, qtyMilli: l.qtyMilli, uomLabel: l.uomLabel, ratePaise: l.ratePaise, discountPaise: 0, taxablePaise: l.taxablePaise,
+        gstRateBp: l.gstRateBp, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise, totalPaise: l.totalPaise, belowCost: false, listRatePaise: l.ratePaise, rateChanged: false,
+      })),
+      totals: {
+        goodsTaxablePaise: n.totals.taxablePaise, taxableTotalPaise: n.totals.taxablePaise, cgstPaise: n.totals.cgstPaise, sgstPaise: n.totals.sgstPaise, igstPaise: n.totals.igstPaise,
+        totalTaxPaise: n.totals.totalTaxPaise, deliveryPaise: 0, deliveryGstRateBp: 0, deliveryTaxPaise: 0, roundOffPaise: n.totals.roundOffPaise, totalPaise: n.totals.totalPaise, amountInWords: n.totals.amountInWords,
+      },
+      receivedAtSalePaise: 0, paymentMethod: null, outstandingPaise: null, creditedPaise: 0, creditNotes: [], paymentStatus: null, payments: [], notes: null, createdByName: null, createdAt: '',
+      confirmedByName: null, confirmedAt: null, cancelledByName: null, cancelledAt: null, cancelReason: n.cancelReason,
+    };
+    const business = { ...businessOf(settings, readLogo(this.db)), title: 'Credit Note' };
+    const html = renderInvoiceHtml({ bill, business, copyLabels: labels, creditNote: { against: n.bill.billNo, againstDate: n.bill.invoiceDate, reason: n.reason } });
+    const warnings = setupWarnings(settings);
+    if (n.status === 'CANCELLED') warnings.unshift('This credit note is cancelled; the printout is watermarked CANCELLED.');
+    return { html, title: `Credit Note ${n.noteNo}`, fileName: `${safeFileName(`CreditNote-${n.noteNo}`)}.pdf`, warnings, copies: labels };
+  }
+
+  /** Call after a credit note was really printed or saved as a PDF, so reprints are on the audit trail. */
+  recordCreditNotePrint(token: string, noteId: number, kind: 'PRINT' | 'PDF', copies?: string[]): void {
+    const n = this.svc.creditNotes.get(token, noteId);
+    const user = this.auth.requireSignedIn(token);
+    this.uow.run(this.auth.actorFor(user), (ctx) => {
+      recordAudit(ctx, { action: 'CREDIT_NOTE_PRINT', entityType: 'credit_note', entityId: noteId, detail: { noteNo: n.noteNo, status: n.status, kind, copies: copies ?? [] } });
+    });
   }
 
   /** Call after the invoice was really printed or saved as a PDF, so reprints are on the audit trail. */

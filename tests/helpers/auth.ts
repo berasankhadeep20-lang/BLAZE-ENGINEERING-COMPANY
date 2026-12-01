@@ -8,6 +8,7 @@ import { CustomerService } from '../../src/application/parties/customerService';
 import { SupplierService } from '../../src/application/parties/supplierService';
 import { PurchaseService } from '../../src/application/purchases/purchaseService';
 import { SupplierPaymentService } from '../../src/application/purchases/supplierPaymentService';
+import { CreditNoteService } from '../../src/application/sales/creditNoteService';
 import { PaymentService } from '../../src/application/sales/paymentService';
 import { SaleService } from '../../src/application/sales/saleService';
 import { SettingsService } from '../../src/application/settings/settingsService';
@@ -51,6 +52,7 @@ export interface Harness {
   customers: CustomerService;
   suppliers: SupplierService;
   sales: SaleService;
+  creditNotes: CreditNoteService;
   payments: PaymentService;
   purchases: PurchaseService;
   supplierPayments: SupplierPaymentService;
@@ -80,13 +82,14 @@ export function buildServices(opts: { idleTimeoutMs?: number } = {}): Omit<Harne
   const customers = new CustomerService(db, auth, clock);
   const suppliers = new SupplierService(db, auth, clock);
   const sales = new SaleService(db, auth, clock);
+  const creditNotes = new CreditNoteService(db, auth, clock);
   const payments = new PaymentService(db, auth, clock);
   const purchases = new PurchaseService(db, auth, clock);
   const supplierPayments = new SupplierPaymentService(db, auth, clock);
   const settings = new SettingsService(db, auth, clock);
   const reports = new ReportService(db, auth, clock);
-  const print = new PrintService(db, auth, { sales, customers, items, stock, reports }, clock);
-  return { db, clock, sessions, auth, users, items, stock, customers, suppliers, sales, payments, purchases, supplierPayments, settings, print, reports };
+  const print = new PrintService(db, auth, { sales, customers, items, stock, reports, creditNotes }, clock);
+  return { db, clock, sessions, auth, users, items, stock, customers, suppliers, sales, creditNotes, payments, purchases, supplierPayments, settings, print, reports };
 }
 
 /** Services after first-run setup, with the owner signed in. */

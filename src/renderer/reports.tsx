@@ -45,7 +45,7 @@ export function Reports(): ReactNode {
         <div className="form" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
           <Field label="Report"><select value={f.report} onChange={set('report')}>
             <option value="BEST_SELLERS">Best-selling items</option><option value="SALES_AND_PURCHASES">Sales and purchases by day or month</option><option value="CUSTOMER_HISTORY">What a customer has bought</option>
-            <option value="LOW_MOVEMENT">Items that are not selling</option><option value="PURCHASES_BY_SUPPLIER">Purchases by supplier</option></select></Field>
+            <option value="LOW_MOVEMENT">Items that are not selling</option><option value="PURCHASES_BY_SUPPLIER">Purchases by supplier</option><option value="CREDIT_NOTES">Credit notes (goods returned)</option></select></Field>
           <Field label="From (empty = from the start)"><input type="date" value={f.from} onChange={set('from')} /></Field>
           <Field label="To (empty = until today)"><input type="date" value={f.to} onChange={set('to')} /></Field>
           {f.report === 'SALES_AND_PURCHASES' && <Field label="Group by"><select value={f.groupBy} onChange={set('groupBy')}><option value="day">Day</option><option value="month">Month</option><option value="total">Whole period</option></select></Field>}

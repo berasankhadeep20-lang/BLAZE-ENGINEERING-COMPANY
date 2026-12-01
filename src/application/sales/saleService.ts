@@ -95,7 +95,9 @@ export interface SaleBillDto {
   };
   receivedAtSalePaise: number;
   paymentMethod: string | null;
-  outstandingPaise: number | null; // confirmed bills only
+  outstandingPaise: number | null; // confirmed bills only: total - payments - credit notes, never below zero
+  creditedPaise: number; // credit notes issued against this bill (not cancelled)
+  creditNotes: { id: number; noteNo: string; noteDate: string; totalPaise: number; status: 'ISSUED' | 'CANCELLED' }[];
   paymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID' | null;
   payments: { receiptNo: string; paidOn: string; method: string; amountPaise: number; reversed: boolean }[];
   notes: string | null;
@@ -505,6 +507,9 @@ export class SaleService {
         throw new AppError('CONFLICT', 'money has been recorded against this bill; reverse those payments (refund the customer) before cancelling it', { paidPaise: paid });
       }
 
+      const notes = (ctx.db.prepare("SELECT COUNT(*) AS n FROM credit_note WHERE sale_bill_id = ? AND status = 'ISSUED'").get(billId) as { n: number }).n;
+      if (notes > 0) throw new AppError('CONFLICT', 'credit notes have been issued against this bill; cancel them first');
+
       const lines = ctx.db.prepare('SELECT item_id, qty_milli FROM sale_bill_line WHERE bill_id = ? ORDER BY line_no').all(billId) as { item_id: number; qty_milli: number }[];
       for (const l of lines) {
         postStockMovement(ctx, { itemId: l.item_id, qtyDeltaMilli: l.qty_milli, reason: 'SALE_CANCEL', refType: 'sale_bill', refId: billId, refNo: bill.bill_no, note: why });
@@ -600,7 +605,9 @@ export class SaleService {
       .prepare(`SELECT p.receipt_no, p.paid_on, p.method, a.amount_paise, p.is_reversed FROM payment_allocation a JOIN customer_payment p ON p.id = a.payment_id WHERE a.sale_bill_id = ? ORDER BY p.id`)
       .all(billId) as { receipt_no: string; paid_on: string; method: string; amount_paise: number; is_reversed: number }[];
     const live = payments.filter((x) => x.is_reversed === 0).reduce((s, x) => s + x.amount_paise, 0);
-    const outstanding = b.status === 'CONFIRMED' ? b.total_paise - live : null;
+    const notes = db.prepare('SELECT id, note_no, note_date, total_paise, status FROM credit_note WHERE sale_bill_id = ? ORDER BY id').all(billId) as { id: number; note_no: string; note_date: string; total_paise: number; status: 'ISSUED' | 'CANCELLED' }[];
+    const credited = notes.filter((n) => n.status === 'ISSUED').reduce((s, n) => s + n.total_paise, 0);
+    const outstanding = b.status === 'CONFIRMED' ? Math.max(0, b.total_paise - live - credited) : null;
     return {
       id: b.id, billNo: b.bill_no, status: b.status, fy: b.fy, invoiceDate: b.invoice_date, orderNo: b.order_no, orderDate: b.order_date,
       transportMode: b.transport_mode, vehicleNo: b.vehicle_no, supplyDate: b.supply_date, placeOfSupply: b.place_of_supply,
@@ -618,6 +625,7 @@ export class SaleService {
         deliveryTaxPaise: b.delivery_tax_paise, roundOffPaise: b.round_off_paise, totalPaise: b.total_paise, amountInWords: amountInWords(b.total_paise),
       },
       receivedAtSalePaise: b.received_paise, paymentMethod: b.payment_method, outstandingPaise: outstanding,
+      creditedPaise: credited, creditNotes: notes.map((n) => ({ id: n.id, noteNo: n.note_no, noteDate: n.note_date, totalPaise: n.total_paise, status: n.status })),
       paymentStatus: outstanding === null ? null : outstanding <= 0 ? 'PAID' : live > 0 ? 'PARTIAL' : 'UNPAID',
       payments: payments.map((x) => ({ receiptNo: x.receipt_no, paidOn: x.paid_on, method: x.method, amountPaise: x.amount_paise, reversed: x.is_reversed === 1 })),
       notes: b.notes, createdByName: b.created_by_name, createdAt: b.created_at, confirmedByName: b.confirmed_by_name, confirmedAt: b.confirmed_at,

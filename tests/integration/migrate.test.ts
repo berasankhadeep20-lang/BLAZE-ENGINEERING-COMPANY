@@ -28,10 +28,10 @@ describe('migration runner', () => {
   it('applies the real migrations and records them', () => {
     const db = memDb();
     const applied = migrate(db, loadMigrations(REAL_DIR));
-    expect(applied).toEqual([1, 2, 3, 4]);
+    expect(applied).toEqual([1, 2, 3, 4, 5]);
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[];
     const names = tables.map((t) => t.name);
-    for (const t of ['item', 'customer', 'sale_bill', 'purchase_bill', 'stock_movement', 'customer_ledger', 'audit_log', 'schema_migrations']) {
+    for (const t of ['item', 'customer', 'sale_bill', 'purchase_bill', 'stock_movement', 'customer_ledger', 'audit_log', 'schema_migrations', 'credit_note', 'credit_note_line']) {
       expect(names).toContain(t);
     }
   });
@@ -117,5 +117,29 @@ describe('line endings', () => {
     const db = memDb();
     migrate(db, loadMigrations(lf));
     expect(() => migrate(db, loadMigrations(crlf))).not.toThrow(); // a database made from one is accepted by the other
+  });
+});
+
+describe('migration 005 (credit notes) rebuilds two tables without losing anything', () => {
+  it('keeps every ledger row and number series, keeps the ledger append-only, and accepts the new entry types', () => {
+    const db = memDb();
+    const all = loadMigrations(REAL_DIR);
+    migrate(db, all.slice(0, 4)); // a database as the previous version left it
+    db.exec("INSERT INTO user (id, username, display_name, password_hash, role, created_at) VALUES (1, 'owner', 'Owner', 'x', 'OWNER', '2026-11-01T00:00:00Z')");
+    db.exec("INSERT INTO customer (id, name, state, balance_paise, created_by, created_at) VALUES (1, 'C', 'West Bengal', 5000, 1, '2026-11-01T00:00:00Z')");
+    db.exec("INSERT INTO customer_ledger (at, customer_id, entry_type, amount_paise, balance_after_paise, ref_no, user_id) VALUES ('2026-11-01T00:00:00Z', 1, 'SALE', 5000, 5000, 'BZ260001', 1)");
+    db.exec("INSERT INTO number_series (series, fy, prefix, next_no) VALUES ('SALE', '26', 'BZ26', 2), ('RECEIPT', '26', 'RC26', 7)");
+    expect(() => db.exec("INSERT INTO customer_ledger (at, customer_id, entry_type, amount_paise, balance_after_paise, user_id) VALUES ('2026-11-01T00:00:00Z', 1, 'CREDIT_NOTE', -1, 4999, 1)")).toThrow(/CHECK/); // not before the upgrade
+
+    expect(migrate(db, all)).toEqual([5]);
+    expect(db.prepare('SELECT entry_type, amount_paise, balance_after_paise, ref_no FROM customer_ledger').all()).toEqual([{ entry_type: 'SALE', amount_paise: 5000, balance_after_paise: 5000, ref_no: 'BZ260001' }]);
+    expect(db.prepare('SELECT series, prefix, next_no FROM number_series ORDER BY series').all()).toEqual([{ series: 'RECEIPT', prefix: 'RC26', next_no: 7 }, { series: 'SALE', prefix: 'BZ26', next_no: 2 }]);
+    expect(() => db.exec("UPDATE customer_ledger SET amount_paise = 1")).toThrow(/append-only/); // the guard triggers were recreated
+    expect(() => db.exec('DELETE FROM customer_ledger')).toThrow(/append-only/);
+    for (const t of ['CREDIT_NOTE', 'CREDIT_NOTE_CANCEL', 'REFUND']) {
+      db.exec(`INSERT INTO customer_ledger (at, customer_id, entry_type, amount_paise, balance_after_paise, user_id) VALUES ('2026-11-02T00:00:00Z', 1, '${t}', 1, 1, 1)`);
+    }
+    db.exec("INSERT INTO number_series (series, fy, prefix, next_no) VALUES ('CREDIT_NOTE', '26', 'CN26', 1)");
+    expect(() => db.exec("INSERT INTO number_series (series, fy, prefix, next_no) VALUES ('NONSENSE', '26', 'X', 1)")).toThrow(/CHECK/);
   });
 });

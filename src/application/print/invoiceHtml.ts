@@ -31,6 +31,8 @@ export interface InvoiceRenderInput {
   bill: SaleBillDto;
   business: InvoiceBusiness;
   copyLabels: string[]; // one page set per label; empty = one page set with no label
+  /** Set when `bill` is really a credit note (billNo = the note number, invoiceDate = the note date): the header rows then refer to the original invoice. */
+  creditNote?: { against: string; againstDate: string; reason: string };
 }
 
 const esc = escapeHtml;
@@ -164,10 +166,14 @@ function onePage(input: InvoiceRenderInput, copyLabel: string | null): string {
     <table class="meta"><tr>
       <td class="billto" style="width:52%"><div class="t">Bill To</div><div class="n">${esc(c.name)}</div>${c.address ? `<div>${multiline(c.address)}</div>` : ''}<div>GSTIN: ${esc(c.gstinDisplay)}</div></td>
       <td style="padding:0;"><table style="border:0;">
-        ${kv('Invoice No :', esc(bill.billNo ?? 'DRAFT'))}${kv('Invoice Date :', displayDate(bill.invoiceDate))}
+        ${input.creditNote
+          ? `${kv('Credit Note No :', esc(bill.billNo ?? ''))}${kv('Credit Note Date :', displayDate(bill.invoiceDate))}
+        ${kv('Against Invoice :', esc(input.creditNote.against))}${kv('Invoice Date :', displayDate(input.creditNote.againstDate))}
+        ${kv('Reason :', esc(input.creditNote.reason))}${kv('Place of Supply :', esc(bill.placeOfSupply ?? ''))}`
+          : `${kv('Invoice No :', esc(bill.billNo ?? 'DRAFT'))}${kv('Invoice Date :', displayDate(bill.invoiceDate))}
         ${kv('Order No :', esc(bill.orderNo ?? ''))}${kv('Order Date :', displayDate(bill.orderDate))}
         ${kv('Transport Mode :', esc(bill.transportMode ?? ''))}${kv('Vehicle No :', esc(bill.vehicleNo ?? ''))}
-        ${kv('Date of Supply :', displayDate(bill.supplyDate))}${kv('Place of Supply :', esc(bill.placeOfSupply ?? ''))}
+        ${kv('Date of Supply :', displayDate(bill.supplyDate))}${kv('Place of Supply :', esc(bill.placeOfSupply ?? ''))}`}
       </table></td></tr></table>
     ${itemTable(bill)}
     ${summary(bill)}
