@@ -16,6 +16,7 @@ Written for the shop, in plain words. Everything here is done inside the program
 **Making a bill** (Sale bills, then New bill)
 - Choose the customer (or click **New customer** to add one on the spot).
 - Search for an item and click it. The item's current rate appears first. You may change the rate for this bill, and add a discount. The program shows what you last charged this customer.
+- To give a discount, type it as a **percentage** in the Discount (%) box of that line, for example 10 or 7.5. The program works out the amount and shows it under the box (for example "= Rs. 185.00"). The bill and the printed invoice show the discount as an **amount**, not a percentage.
 - Add a delivery charge if there is one. Type the money received now, if any.
 - The total updates as you type. If a line is priced below what the goods cost you, the program asks you to confirm.
 - Click **Issue bill**, then **Print invoice** or **Save as PDF**.

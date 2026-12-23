@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { discountFromPercentText, percentTextFromDiscount } from '../domain/discount';
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { call, can, errText, type User } from './api';
@@ -6,7 +7,7 @@ import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toP
 
 interface Settings { paymentMethods: string[] }
 interface PQuote { itemId: number; code: string; description: string; uomLabel: string; currentRatePaise: number; stockQtyMilli: number; lastRatePaise: number | null }
-interface PLine { key: number; itemId: number; label: string; inv: string; recv: string; touched: boolean; rate: string; discount: string; q: PQuote }
+interface PLine { key: number; itemId: number; label: string; inv: string; recv: string; touched: boolean; rate: string; discPct: string; discFixed: number | null; q: PQuote }
 interface PTotals { deliveryGstRateBp?: number; goodsTaxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; deliveryPaise: number; roundOffPaise: number; totalPaise: number }
 interface PPreview { taxType: string; lines: { totalPaise: number }[]; totals: PTotals }
 interface PBill {
@@ -15,6 +16,15 @@ interface PBill {
   totals: PTotals; outstandingPaise: number | null; cancelReason: string | null;
 }
 let pKey = 1;
+
+/** The line's discount in paise: typed as a percentage of the invoiced quantity x rate, kept as an amount. */
+function lineDiscount(l: PLine): number | null {
+  if (l.discFixed !== null) return l.discFixed;
+  const q = toMilli(l.inv);
+  const r = toPaise(l.rate);
+  if (q === null || r === null || q <= 0 || r < 0) return 0;
+  return discountFromPercentText(q, r, l.discPct);
+}
 const bpOf = (pct: string): number | null => {
   const n = Number(pct);
   return pct.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) : null;
@@ -40,7 +50,7 @@ function PurchaseEditor({ user, draftId, onClose }: { user: User; draftId: numbe
       const loaded: PLine[] = [];
       for (const l of b.lines) {
         const q = await call<PQuote>('purchases.quoteLine', { itemId: l.itemId, supplierId: b.supplier.id });
-        loaded.push({ key: pKey++, itemId: l.itemId, label: `${q.code} - ${q.description}`, inv: formatQty(l.invoicedQtyMilli), recv: formatQty(l.receivedQtyMilli), touched: true, rate: rs(l.ratePaise), discount: l.discountPaise ? rs(l.discountPaise) : '', q });
+        loaded.push({ key: pKey++, itemId: l.itemId, label: `${q.code} - ${q.description}`, inv: formatQty(l.invoicedQtyMilli), recv: formatQty(l.receivedQtyMilli), touched: true, rate: rs(l.ratePaise), discPct: percentTextFromDiscount(l.invoicedQtyMilli, l.ratePaise, l.discountPaise), discFixed: l.discountPaise > 0 ? l.discountPaise : null, q });
       }
       setLines(loaded);
       setAll({ supplierId: String(b.supplier.id), invNo: b.supplierInvoiceNo, invDate: b.supplierInvoiceDate, billDate: b.billDate, delAmt: b.totals.deliveryPaise ? rs(b.totals.deliveryPaise) : '', delGst: String((b.totals.deliveryGstRateBp ?? 1800) / 100), paid: b.paidAtEntryPaise ? rs(b.paidAtEntryPaise) : '' });
@@ -50,7 +60,7 @@ function PurchaseEditor({ user, draftId, onClose }: { user: User; draftId: numbe
   const addItem = (item: ItemRow): void => {
     void run(async () => {
       const q = await call<PQuote>('purchases.quoteLine', { itemId: item.id, ...(f.supplierId ? { supplierId: Number(f.supplierId) } : {}) });
-      setLines((cur) => [...cur, { key: pKey++, itemId: item.id, label: `${q.code} - ${q.description}`, inv: '1', recv: '1', touched: false, rate: rs(q.currentRatePaise), discount: '', q }]);
+      setLines((cur) => [...cur, { key: pKey++, itemId: item.id, label: `${q.code} - ${q.description}`, inv: '1', recv: '1', touched: false, rate: rs(q.currentRatePaise), discPct: '', discFixed: null, q }]);
     });
   };
   const patch = (key: number, p: Partial<PLine>): void => setLines((cur) => cur.map((l) => (l.key === key ? { ...l, ...p } : l)));
@@ -64,10 +74,11 @@ function PurchaseEditor({ user, draftId, onClose }: { user: User; draftId: numbe
       const inv = toMilli(l.inv);
       const recv = toMilli(l.recv);
       const rate = toPaise(l.rate);
-      const disc = l.discount.trim() ? toPaise(l.discount) : 0;
       if (inv === null || inv <= 0) return { input: null, why: `Type the invoiced quantity for ${l.label}.` };
       if (recv === null || recv < 0 || recv > inv) return { input: null, why: `The quantity received for ${l.label} must be between 0 and the invoiced quantity.` };
-      if (rate === null || rate < 0 || disc === null || disc < 0) return { input: null, why: `Check the rate and discount for ${l.label}.` };
+      if (rate === null || rate < 0) return { input: null, why: `Check the rate for ${l.label}.` };
+      const disc = lineDiscount(l);
+      if (disc === null) return { input: null, why: `Type the discount for ${l.label} as a percentage from 0 to 100, for example 10 or 7.5.` };
       out.push({ itemId: l.itemId, invoicedQtyMilli: inv, receivedQtyMilli: recv, ratePaise: rate, discountPaise: disc });
     }
     const delAmt = f.delAmt.trim() ? toPaise(f.delAmt) : 0;
@@ -117,14 +128,14 @@ function PurchaseEditor({ user, draftId, onClose }: { user: User; draftId: numbe
             <Field label="Supplier's invoice date"><input type="date" value={f.invDate} max={todayLocal()} onChange={set('invDate')} /></Field>
             <Field label="Entered on"><input type="date" value={f.billDate} max={todayLocal()} onChange={set('billDate')} /></Field>
           </div>
-          <table className="tight" style={{ marginTop: 12 }}><thead><tr><th>Item</th><th className="r">Invoiced</th><th className="r">Received</th><th className="r">Rate (Rs. per piece)</th><th className="r">Discount</th><th className="r">Amount</th><th /></tr></thead><tbody>
+          <table className="tight" style={{ marginTop: 12 }}><thead><tr><th>Item</th><th className="r">Invoiced</th><th className="r">Received</th><th className="r">Rate (Rs. per piece)</th><th className="r">Discount (%)</th><th className="r">Amount</th><th /></tr></thead><tbody>
             {lines.map((l, i) => (
               <tr key={l.key}>
                 <td>{l.label}<div className="sub">{l.q.uomLabel} · in stock {formatQty(l.q.stockQtyMilli)} · your usual rate Rs. {rs(l.q.currentRatePaise)}{l.q.lastRatePaise !== null && ` · this supplier last charged Rs. ${rs(l.q.lastRatePaise)}`}</div></td>
-                <td className="num"><input style={{ width: 80 }} value={l.inv} onChange={(e) => patch(l.key, { inv: e.target.value, ...(l.touched ? {} : { recv: e.target.value }) })} /></td>
+                <td className="num"><input style={{ width: 80 }} value={l.inv} onChange={(e) => patch(l.key, { inv: e.target.value, discFixed: null, ...(l.touched ? {} : { recv: e.target.value }) })} /></td>
                 <td className="num"><input style={{ width: 80 }} value={l.recv} onChange={(e) => patch(l.key, { recv: e.target.value, touched: true })} /></td>
-                <td className="num"><input value={l.rate} onChange={(e) => patch(l.key, { rate: e.target.value })} /></td>
-                <td className="num"><input style={{ width: 90 }} value={l.discount} onChange={(e) => patch(l.key, { discount: e.target.value })} /></td>
+                <td className="num"><input value={l.rate} onChange={(e) => patch(l.key, { rate: e.target.value, discFixed: null })} /></td>
+                <td className="num"><input style={{ width: 70 }} placeholder="0" value={l.discPct} onChange={(e) => patch(l.key, { discPct: e.target.value, discFixed: null })} />{(lineDiscount(l) ?? 0) > 0 && <div className="sub">= Rs. {formatINR(lineDiscount(l) ?? 0)}</div>}</td>
                 <td className="r">{preview?.lines[i] ? formatINR(preview.lines[i].totalPaise) : ''}</td>
                 <td><button onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))}>Remove</button></td>
               </tr>

@@ -16,7 +16,11 @@ The installer is not code-signed yet, so Windows SmartScreen may say "Windows pr
 - Your data lives in `%APPDATA%\Blaze Billing\data\`. Uninstalling the program does NOT delete it. Back up regularly from the Backup screen.
 - Problems are written to `%APPDATA%\Blaze Billing\blaze.log`.
 
-## What version 0.5.0 contains
+## What version 0.5.1 contains
+- **Discounts are typed as a percentage** on sale and purchase bills; the program works out the amount, and bills and printouts show the amount.
+- **Invoice printing fixed.** Large figures no longer spill out of their column (column widths now fit the figures on the bill). The block with the bank details, terms, "Certified that the particulars given above are true and correct", the signatory, the common seal and the buyer's signature is now always at the **bottom of the page**, however short or long the bill is. A bill too long for one page continues on the next ("Page 1 of 2"), and the totals and the signature block are together at the bottom of the last page.
+
+### Version 0.5.0
 - **Credit notes for returned goods**: on a bill, **Goods returned**. Whole or partial quantities, GST reversed at the original rates (CGST+SGST or IGST), goods back in stock or written off, cash refund recorded when the bill was already paid, a printable A4 credit note, its own number series, and cancellation if one is issued by mistake. A credit note register is in Reports. See the user guide.
 - The update upgrades your existing data automatically (and saves a safety copy first).
 

@@ -19,6 +19,9 @@ Electron + TypeScript + React (Vite) + Tailwind + SQLite (better-sqlite3). Windo
 ## For users
 See `docs/USER_GUIDE.md`.
 
+## Importing the old program's data
+See `tools/legacy-export/README.txt` and `docs/adr/0013-legacy-data-import.md`.
+
 ## Windows installer
 See `docs/INSTALLER.md`: run the **Build Windows installer** workflow on GitHub and download the `.exe`.
 
@@ -52,7 +55,7 @@ npm test        # tests only
 - `src/infrastructure/security/`: argon2id password hasher
 - `src/shared/`: typed `AppError` codes, injectable clock
 - `tests/`: unit tests for the domain, integration tests for migrations, the database-enforced rules, atomicity and ledger invariants
-- `docs/adr/`: 0001 money and rounding; 0002 Unit of Work and ledger posting; 0003 accounts, sessions and permissions; 0004 items and stock; 0005 customers and suppliers; 0006 sale bills and payments; 0007 purchases and the editable rate per piece; 0008 printing; 0009 reports and dashboard; 0010 backup, restore and demo mode; 0011 behaving the same on Windows and Linux; 0012 credit notes
+- `docs/adr/`: 0001 money and rounding; 0002 Unit of Work and ledger posting; 0003 accounts, sessions and permissions; 0004 items and stock; 0005 customers and suppliers; 0006 sale bills and payments; 0007 purchases and the editable rate per piece; 0008 printing; 0009 reports and dashboard; 0010 backup, restore and demo mode; 0011 behaving the same on Windows and Linux; 0012 credit notes; 0013 importing the old program's data; 0014 invoice page layout
 
 ## Data safety
 Never commit real business data, `.mdb`/`.sqlite`/`.blazebak` files, bank or GSTIN details, or the real sample bill.

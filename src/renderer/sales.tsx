@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { discountFromPercentText, percentTextFromDiscount } from '../domain/discount';
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { ApiError, call, can, errText, type User } from './api';
@@ -8,7 +9,7 @@ import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toP
 
 interface Settings { businessState: string | null; invoicePrefix: string | null; paymentMethods: string[] }
 interface Quote { itemId: number; code: string; description: string; uomLabel: string; currentRatePaise: number; availableQtyMilli: number; lastRatePaise: number | null; lastSoldOn: string | null; canEditRate: boolean }
-interface Line { key: number; itemId: number; label: string; qty: string; rate: string; discount: string; q: Quote }
+interface Line { key: number; itemId: number; label: string; qty: string; rate: string; discPct: string; discFixed: number | null; q: Quote }
 interface Totals { goodsTaxablePaise: number; taxableTotalPaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; totalTaxPaise: number; deliveryPaise: number; roundOffPaise: number; totalPaise: number; amountInWords: string }
 interface Preview { taxType: string; lines: { totalPaise: number; belowCost: boolean; rateChanged: boolean; listRatePaise: number }[]; totals: Totals; belowCostLines: { lineNo: number; itemCode: string }[]; shortages: { itemCode: string; availableMilli: number; requestedMilli: number }[] }
 interface CustomerRow { id: number; name: string; approvalStatus: string; balancePaise: number }
@@ -22,6 +23,15 @@ interface Bill {
 }
 
 let lineKey = 1;
+
+/** The line's discount in paise: typed as a percentage, kept as an amount. A reopened draft keeps its saved amount until quantity, rate or percentage is changed. */
+function lineDiscount(l: Line): number | null {
+  if (l.discFixed !== null) return l.discFixed;
+  const q = toMilli(l.qty);
+  const r = toPaise(l.rate);
+  if (q === null || r === null || q <= 0 || r < 0) return 0; // nothing to take a percentage of yet
+  return discountFromPercentText(q, r, l.discPct);
+}
 const bpOf = (pct: string): number | null => {
   const n = Number(pct);
   return pct.trim() !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) : null;
@@ -61,7 +71,7 @@ export function SaleEditor({ user, draftId, onClose }: { user: User; draftId: nu
       const loaded: Line[] = [];
       for (const l of b.lines) {
         const q = await call<Quote>('sales.quoteLine', { itemId: l.itemId, customerId: b.customer.id });
-        loaded.push({ key: lineKey++, itemId: l.itemId, label: `${q.code} - ${q.description}`, qty: formatQty(l.qtyMilli), rate: rs(l.ratePaise), discount: l.discountPaise ? rs(l.discountPaise) : '', q });
+        loaded.push({ key: lineKey++, itemId: l.itemId, label: `${q.code} - ${q.description}`, qty: formatQty(l.qtyMilli), rate: rs(l.ratePaise), discPct: percentTextFromDiscount(l.qtyMilli, l.ratePaise, l.discountPaise), discFixed: l.discountPaise > 0 ? l.discountPaise : null, q });
       }
       setLines(loaded);
       setAll({ customerId: String(b.customer.id), date: b.invoiceDate, orderNo: b.orderNo ?? '', transport: b.transportMode ?? '', vehicle: b.vehicleNo ?? '', place: b.placeOfSupply ?? '', notes: b.notes ?? '' });
@@ -71,7 +81,7 @@ export function SaleEditor({ user, draftId, onClose }: { user: User; draftId: nu
   const addItem = (item: ItemRow): void => {
     void run(async () => {
       const q = await call<Quote>('sales.quoteLine', { itemId: item.id, ...(f.customerId ? { customerId: Number(f.customerId) } : {}) });
-      setLines((cur) => [...cur, { key: lineKey++, itemId: item.id, label: `${q.code} - ${q.description}`, qty: '1', rate: rs(q.currentRatePaise), discount: '', q }]); // the item's CURRENT rate is shown first; the user may change it
+      setLines((cur) => [...cur, { key: lineKey++, itemId: item.id, label: `${q.code} - ${q.description}`, qty: '1', rate: rs(q.currentRatePaise), discPct: '', discFixed: null, q }]); // the item's CURRENT rate is shown first; the user may change it
     });
   };
   const patchLine = (key: number, p: Partial<Line>): void => setLines((cur) => cur.map((l) => (l.key === key ? { ...l, ...p } : l)));
@@ -84,10 +94,10 @@ export function SaleEditor({ user, draftId, onClose }: { user: User; draftId: nu
     for (const l of lines) {
       const qty = toMilli(l.qty);
       const rate = toPaise(l.rate);
-      const disc = l.discount.trim() ? toPaise(l.discount) : 0;
       if (qty === null || qty <= 0) return { input: null, why: `Type a quantity for ${l.label}.` };
       if (rate === null || rate < 0) return { input: null, why: `Type the rate for ${l.label}.` };
-      if (disc === null || disc < 0) return { input: null, why: `The discount for ${l.label} is not a number.` };
+      const disc = lineDiscount(l);
+      if (disc === null) return { input: null, why: `Type the discount for ${l.label} as a percentage from 0 to 100, for example 10 or 7.5.` };
       out.push({ itemId: l.itemId, qtyMilli: qty, ratePaise: rate, discountPaise: disc });
     }
     const delAmt = f.delAmt.trim() ? toPaise(f.delAmt) : 0;
@@ -168,15 +178,15 @@ export function SaleEditor({ user, draftId, onClose }: { user: User; draftId: nu
             <Field label="Bill date"><input type="date" value={f.date} max={todayLocal()} onChange={set('date')} /></Field>
           </div>
           {customer?.approvalStatus === 'PENDING' && <div className="warn">This customer is waiting for the owner's approval. You can save the bill as a draft, but it cannot be issued until the owner approves.</div>}
-          <table className="tight" style={{ marginTop: 12 }}><thead><tr><th>Item</th><th className="r">Qty</th><th className="r">Rate (Rs. per piece)</th><th className="r">Discount (Rs.)</th><th className="r">Amount</th><th /></tr></thead><tbody>
+          <table className="tight" style={{ marginTop: 12 }}><thead><tr><th>Item</th><th className="r">Qty</th><th className="r">Rate (Rs. per piece)</th><th className="r">Discount (%)</th><th className="r">Amount</th><th /></tr></thead><tbody>
             {lines.map((l, i) => {
               const pl = preview?.lines[i];
               return (
                 <tr key={l.key} className={pl?.belowCost ? 'badrow' : ''}>
                   <td>{l.label}<div className="sub">{l.q.uomLabel} · in stock {formatQty(l.q.availableQtyMilli)} · standard rate Rs. {rs(l.q.currentRatePaise)}{l.q.lastRatePaise !== null && ` · last charged to this customer Rs. ${rs(l.q.lastRatePaise)}`}</div>{pl?.belowCost && <div className="sub" style={{ color: '#b42318' }}>Priced below what it cost you.</div>}</td>
-                  <td className="num"><input value={l.qty} onChange={(e) => patchLine(l.key, { qty: e.target.value })} style={{ width: 80 }} /></td>
-                  <td className="num"><input value={l.rate} disabled={!l.q.canEditRate} title={l.q.canEditRate ? '' : 'You are not allowed to change the rate'} onChange={(e) => patchLine(l.key, { rate: e.target.value })} /></td>
-                  <td className="num"><input value={l.discount} disabled={!l.q.canEditRate} onChange={(e) => patchLine(l.key, { discount: e.target.value })} style={{ width: 90 }} /></td>
+                  <td className="num"><input value={l.qty} onChange={(e) => patchLine(l.key, { qty: e.target.value, discFixed: null })} style={{ width: 80 }} /></td>
+                  <td className="num"><input value={l.rate} disabled={!l.q.canEditRate} title={l.q.canEditRate ? '' : 'You are not allowed to change the rate'} onChange={(e) => patchLine(l.key, { rate: e.target.value, discFixed: null })} /></td>
+                  <td className="num"><input value={l.discPct} placeholder="0" disabled={!l.q.canEditRate} onChange={(e) => patchLine(l.key, { discPct: e.target.value, discFixed: null })} style={{ width: 70 }} />{(lineDiscount(l) ?? 0) > 0 && <div className="sub">= Rs. {formatINR(lineDiscount(l) ?? 0)}</div>}</td>
                   <td className="r">{pl ? formatINR(pl.totalPaise) : ''}</td>
                   <td><button onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))}>Remove</button></td>
                 </tr>
