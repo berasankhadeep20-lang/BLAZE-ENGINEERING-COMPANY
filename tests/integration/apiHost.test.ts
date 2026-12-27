@@ -412,3 +412,20 @@ describe('goods returned, through the window\'s door', () => {
     expect(await host.invoke('creditNotes.returnable', [input.billId])).toMatchObject({ ok: true }); // looking is allowed
   });
 });
+
+describe('adding a product with a brand-new category, through the window\'s door', () => {
+  it('a mistake in the code does not leave the category behind, and saving again after the correction works', async () => {
+    const { host } = makeHost();
+    await host.invoke('auth.firstRunSetup', [setup]);
+    await host.invoke('auth.login', ['owner', 'owner-pass-1']);
+    const item = { code: 'MC-40', name: 'PLASTIC MILK CAN', unit: 'LTR', purchaseRatePaise: 80000, saleRatePaise: 92500, gstRateBp: 1800, newCategoryName: 'Dairy equipment' };
+    expect(await host.invoke('items.create', [{ ...item, code: '' }])).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await host.invoke('items.categories')).toMatchObject({ ok: true, data: [] }); // nothing left behind by the mistake
+    expect(await host.invoke('items.create', [item])).toMatchObject({ ok: true });
+    expect(await host.invoke('items.categories')).toMatchObject({ data: [{ name: 'Dairy equipment' }] });
+    // the same code again (a second mistake), then a corrected code: still exactly one category
+    expect(await host.invoke('items.create', [item])).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    expect(await host.invoke('items.create', [{ ...item, code: 'MC-41' }])).toMatchObject({ ok: true });
+    expect(((await host.invoke('items.categories')) as { data: unknown[] }).data).toHaveLength(1);
+  });
+});

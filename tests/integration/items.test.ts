@@ -229,3 +229,75 @@ describe('categories', () => {
     expect(codeOf(() => h.items.createCategory(h.ownerToken, '  '))).toBe('VALIDATION');
   });
 });
+
+describe('a new category typed together with the item', () => {
+  const cats = (h: Harness): string[] => h.items.listCategories(h.ownerToken).map((c) => c.name);
+
+  it('is created together with the item, and used by it', async () => {
+    const h = await setupHarness();
+    const id = h.items.create(h.ownerToken, { ...milkCan, newCategoryName: ' Dairy equipment ' });
+    expect(cats(h)).toEqual(['Dairy equipment']); // trimmed
+    const category = h.items.listCategories(h.ownerToken)[0];
+    expect(h.items.get(h.ownerToken, id)).toMatchObject({ categoryId: category?.id, category: 'Dairy equipment' });
+    expect(audit(h, 'ITEM_UPDATE').some((a) => a.detail_json.includes('Dairy equipment'))).toBe(true); // the category's creation is on the audit trail
+  });
+
+  it('is NOT left behind when the item is rejected, so correcting the mistake and saving again just works', async () => {
+    const h = await setupHarness();
+    h.items.create(h.ownerToken, { ...milkCan }); // MC-40 is taken
+    // the mistakes a person can make: a code that already exists, or a missing code
+    expect(codeOf(() => h.items.create(h.ownerToken, { ...milkCan, newCategoryName: 'Brand new category' }))).toBe('CONFLICT');
+    expect(codeOf(() => h.items.create(h.ownerToken, { ...milkCan, code: '', newCategoryName: 'Brand new category' }))).toBe('VALIDATION');
+    expect(codeOf(() => h.items.create(h.ownerToken, { ...milkCan, code: 'MC-41', saleRatePaise: -1, newCategoryName: 'Brand new category' }))).toBe('VALIDATION');
+    expect(cats(h)).toEqual([]); // nothing was created by the failed attempts
+
+    // now the mistake is corrected: saving works, with no "category already exists", and the category is there to select
+    const id = h.items.create(h.ownerToken, { ...milkCan, code: 'MC-41', newCategoryName: 'Brand new category' });
+    expect(cats(h)).toEqual(['Brand new category']);
+    expect(h.items.get(h.ownerToken, id).category).toBe('Brand new category');
+  });
+
+  it('uses the existing category when the name is already there (in any capitalisation) instead of failing', async () => {
+    const h = await setupHarness();
+    const a = h.items.create(h.ownerToken, { ...milkCan, newCategoryName: 'Chemicals' });
+    const b = h.items.create(h.ownerToken, { ...milkCan, code: 'NAOH', name: 'CAUSTIC SODA', newCategoryName: 'CHEMICALS' });
+    expect(cats(h)).toEqual(['Chemicals']); // not duplicated
+    expect(h.items.get(h.ownerToken, b).categoryId).toBe(h.items.get(h.ownerToken, a).categoryId);
+    // a person who only picked an existing category from the list is unaffected
+    const picked = h.items.listCategories(h.ownerToken)[0]?.id ?? 0;
+    expect(h.items.get(h.ownerToken, h.items.create(h.ownerToken, { ...milkCan, code: 'X1', categoryId: picked })).categoryId).toBe(picked);
+  });
+
+  it('wins over a category picked in the list, ignores a blank name, and refuses an over-long one', async () => {
+    const h = await setupHarness();
+    const old = h.items.createCategory(h.ownerToken, 'Old');
+    const id = h.items.create(h.ownerToken, { ...milkCan, categoryId: old, newCategoryName: 'Newer' });
+    expect(h.items.get(h.ownerToken, id).category).toBe('Newer');
+    const plain = h.items.create(h.ownerToken, { ...milkCan, code: 'P1', categoryId: old, newCategoryName: '   ' });
+    expect(h.items.get(h.ownerToken, plain).categoryId).toBe(old); // a blank box means "no new category"
+    expect(codeOf(() => h.items.create(h.ownerToken, { ...milkCan, code: 'P2', newCategoryName: 'x'.repeat(61) }))).toBe('VALIDATION');
+    expect(cats(h)).toEqual(['Newer', 'Old']);
+  });
+
+  it('works when editing an item too: moves it to a new or existing category, and a rejected edit leaves nothing behind', async () => {
+    const h = await setupHarness();
+    const id = h.items.create(h.ownerToken, { ...milkCan });
+    const other = h.items.create(h.ownerToken, { ...milkCan, code: 'MC-41' });
+    expect(codeOf(() => h.items.update(h.ownerToken, other, { code: 'MC-40', newCategoryName: 'Never created' }))).toBe('CONFLICT'); // code taken
+    expect(cats(h)).toEqual([]);
+    h.items.update(h.ownerToken, id, { newCategoryName: 'Cans' });
+    expect(h.items.get(h.ownerToken, id).category).toBe('Cans');
+    h.items.update(h.ownerToken, other, { newCategoryName: 'cans' }); // the existing one, whatever the capitalisation
+    expect(h.items.get(h.ownerToken, other).categoryId).toBe(h.items.get(h.ownerToken, id).categoryId);
+    expect(cats(h)).toEqual(['Cans']);
+  });
+
+  it('creating a category through an edit needs item.create; picking an existing one does not', async () => {
+    const h = await setupHarness();
+    const id = h.items.create(h.ownerToken, { ...milkCan, newCategoryName: 'Existing' });
+    const editor = await employee(h, 'editor', ['item.edit', 'inventory.view']);
+    expect(codeOf(() => h.items.update(editor.token, id, { newCategoryName: 'Totally new' }))).toBe('PERMISSION_DENIED');
+    expect(cats(h)).toEqual(['Existing']);
+    expect(codeOf(() => h.items.update(editor.token, id, { newCategoryName: 'EXISTING' }))).toBe('NO_ERROR');
+  });
+});

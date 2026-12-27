@@ -27,11 +27,12 @@ function ItemForm({ item, onClose, onSaved }: { item?: ItemRow; onClose: () => v
     if (gst === null) return fail('Please type the GST rate as a percentage between 0 and 100.');
     if (reorder === null || opening === null) return fail('Please type the quantities as numbers.');
     void run(async () => {
-      let categoryId = f.categoryId ? Number(f.categoryId) : undefined;
-      if (f.newCategory.trim()) categoryId = (await call<number>('items.createCategory', f.newCategory.trim()));
       const common = { code: f.code, name: f.name, hsn: f.hsn, unit: f.unit, packSize: f.packSize, purchaseRatePaise: purchase, saleRatePaise: sale, gstRateBp: gst, reorderQtyMilli: reorder };
-      if (item) await call('items.update', item.id, { ...common, categoryId: categoryId ?? null });
-      else await call('items.create', { ...common, ...(categoryId ? { categoryId } : {}), openingQtyMilli: opening });
+      // A typed new category travels WITH the item and is created in the same all-or-nothing step: if the item is rejected (say, a mistake in the code), no category is left behind.
+      const typed = f.newCategory.trim();
+      const chosen = f.categoryId ? Number(f.categoryId) : null;
+      if (item) await call('items.update', item.id, { ...common, ...(typed ? { newCategoryName: typed } : { categoryId: chosen }) });
+      else await call('items.create', { ...common, ...(typed ? { newCategoryName: typed } : chosen ? { categoryId: chosen } : {}), openingQtyMilli: opening });
       onSaved();
     });
   };
@@ -42,7 +43,7 @@ function ItemForm({ item, onClose, onSaved }: { item?: ItemRow; onClose: () => v
         <Field label="Item name"><input value={f.name} onChange={set('name')} /></Field>
         <Field label="HSN code" hint="Check it with your accountant"><input value={f.hsn} onChange={set('hsn')} /></Field>
         <Field label="Category"><select value={f.categoryId} onChange={set('categoryId')}><option value="">(none)</option>{cats.data?.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}</select></Field>
-        <Field label="Or add a new category"><input value={f.newCategory} onChange={set('newCategory')} /></Field>
+        <Field label="Or add a new category" hint="Saved together with the item. If the name already exists, that category is used."><input value={f.newCategory} onChange={set('newCategory')} /></Field>
         <Field label="Unit"><select value={f.unit} onChange={set('unit')}>{COMMON_UNITS.map((u) => (<option key={u}>{u}</option>))}</select></Field>
         <Field label="Pack size (optional)" hint="For example 40 for a 40 LTR can"><input value={f.packSize} onChange={set('packSize')} /></Field>
         <Field label="GST rate (%)"><input value={f.gst} onChange={set('gst')} /></Field>

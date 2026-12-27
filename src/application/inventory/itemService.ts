@@ -7,7 +7,7 @@ import { Problems } from '../../shared/validation';
 import type { Db } from '../../infrastructure/db/connection';
 import { recordAudit } from '../../infrastructure/db/audit';
 import { postStockMovement } from '../../infrastructure/db/ledgers';
-import { UnitOfWork } from '../../infrastructure/db/unitOfWork';
+import { UnitOfWork, type TxContext } from '../../infrastructure/db/unitOfWork';
 import type { AuthService } from '../auth/authService';
 
 export interface ItemDto {
@@ -38,6 +38,8 @@ export interface ItemInput {
   description?: string;
   hsn?: string;
   categoryId?: number;
+  /** A category that may not exist yet. It is looked up (any capitalisation) or created in the SAME all-or-nothing step as the item, so a rejected item never leaves a stray category behind. Wins over categoryId. */
+  newCategoryName?: string;
   unit: string;
   packSize?: string;
   purchaseRatePaise: number;
@@ -49,12 +51,17 @@ export interface ItemInput {
   openingQtyMilli?: number;
 }
 
+/** The item columns a patch can change (newCategoryName is an instruction, not a column: it becomes a categoryId). */
+type PatchField = Exclude<keyof ItemPatch, 'newCategoryName'>;
+
 export interface ItemPatch {
   code?: string;
   name?: string;
   description?: string | null;
   hsn?: string | null;
   categoryId?: number | null;
+  /** See ItemInput.newCategoryName. Creating a category that does not exist yet also needs item.create. */
+  newCategoryName?: string;
   unit?: string;
   packSize?: string | null;
   reorderQtyMilli?: number;
@@ -146,7 +153,7 @@ function checkFields(p: Problems, f: Partial<Record<string, unknown>>): void {
 const likeEscape = (s: string): string => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
 const PRICE_FIELDS = ['purchaseRatePaise', 'saleRatePaise', 'gstRateBp'] as const;
-const COLUMN: Record<keyof ItemPatch, string> = {
+const COLUMN: Record<PatchField, string> = {
   code: 'code',
   name: 'name',
   description: 'description',
@@ -183,14 +190,17 @@ export class ItemService {
     const p = new Problems();
     checkFields(p, { ...input, hsn: blankToNull(input.hsn), packSize: blankToNull(input.packSize) });
     p.require(Number.isSafeInteger(opening) && opening >= 0, 'opening stock must be zero or more');
+    const newCategory = input.newCategoryName?.trim() ?? '';
+    p.require(newCategory.length <= 60, 'category name must be 1 to 60 characters');
     p.throwIfAny();
 
     const code = input.code.trim();
     const unit = input.unit.trim().toUpperCase();
     return this.uow.run(this.auth.actorFor(user), (ctx) => {
       if (ctx.db.prepare('SELECT 1 FROM item WHERE code = ?').get(code)) throw new AppError('CONFLICT', `an item with code ${code} already exists`);
-      if (input.categoryId !== undefined && !ctx.db.prepare('SELECT 1 FROM category WHERE id = ?').get(input.categoryId)) throw new AppError('NOT_FOUND', 'category not found');
+      if (newCategory === '' && input.categoryId !== undefined && !ctx.db.prepare('SELECT 1 FROM category WHERE id = ?').get(input.categoryId)) throw new AppError('NOT_FOUND', 'category not found');
       if (input.supplierId !== undefined && !ctx.db.prepare('SELECT 1 FROM supplier WHERE id = ?').get(input.supplierId)) throw new AppError('NOT_FOUND', 'supplier not found');
+      const categoryId = newCategory !== '' ? this.ensureCategory(ctx, newCategory) : (input.categoryId ?? null);
 
       const id = Number(
         ctx.db
@@ -200,7 +210,7 @@ export class ItemService {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 1, ?, ?)`,
           )
           .run(
-            code, input.name.trim(), blankToNull(input.description), blankToNull(input.hsn), input.categoryId ?? null, unit,
+            code, input.name.trim(), blankToNull(input.description), blankToNull(input.hsn), categoryId, unit,
             blankToNull(input.packSize), input.purchaseRatePaise, input.saleRatePaise, input.gstRateBp,
             input.reorderQtyMilli ?? 0, input.supplierId ?? null, blankToNull(input.location), user.id, ctx.now,
           ).lastInsertRowid,
@@ -222,6 +232,9 @@ export class ItemService {
       if (!current) throw new AppError('NOT_FOUND', 'item not found');
 
       const normalized: ItemPatch = { ...patch };
+      delete normalized.newCategoryName;
+      const newCategory = patch.newCategoryName?.trim() ?? '';
+      if (patch.newCategoryName !== undefined && newCategory.length > 60) throw new AppError('VALIDATION', 'category name must be 1 to 60 characters');
       for (const k of ['description', 'hsn', 'packSize', 'location'] as const) if (k in patch) normalized[k] = blankToNull(patch[k]);
       if (typeof normalized.code === 'string') normalized.code = normalized.code.trim();
       if (typeof normalized.unit === 'string') normalized.unit = normalized.unit.trim().toUpperCase();
@@ -230,17 +243,19 @@ export class ItemService {
       checkFields(p, normalized as Record<string, unknown>);
       p.throwIfAny();
 
-      const currentValues: Record<keyof ItemPatch, unknown> = {
+      if (newCategory !== '') normalized.categoryId = this.ensureCategory(ctx, newCategory, token);
+
+      const currentValues: Record<PatchField, unknown> = {
         code: current.code, name: current.name, description: current.description, hsn: current.hsn, categoryId: current.category_id,
         unit: current.unit, packSize: current.pack_size, reorderQtyMilli: current.reorder_qty_milli, supplierId: current.supplier_id,
         location: current.location, purchaseRatePaise: current.purchase_rate_paise, saleRatePaise: current.sale_rate_paise, gstRateBp: current.gst_rate_bp,
       };
-      const changes: Partial<Record<keyof ItemPatch, { from: unknown; to: unknown }>> = {};
-      for (const key of Object.keys(normalized) as (keyof ItemPatch)[]) {
+      const changes: Partial<Record<PatchField, { from: unknown; to: unknown }>> = {};
+      for (const key of Object.keys(normalized) as (PatchField)[]) {
         const to = normalized[key];
         if (to !== undefined && to !== currentValues[key]) changes[key] = { from: currentValues[key], to };
       }
-      const changedKeys = Object.keys(changes) as (keyof ItemPatch)[];
+      const changedKeys = Object.keys(changes) as (PatchField)[];
       if (changedKeys.length === 0) return;
 
       const priceKeys = changedKeys.filter((k) => (PRICE_FIELDS as readonly string[]).includes(k));
@@ -261,7 +276,7 @@ export class ItemService {
       const values = changedKeys.map((k) => changes[k]?.to as string | number | null);
       ctx.db.prepare(`UPDATE item SET ${sets.join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`).run(...values, user.id, ctx.now, itemId);
 
-      const pick = (keys: (keyof ItemPatch)[]): Record<string, unknown> => Object.fromEntries(keys.map((k) => [k, changes[k]]));
+      const pick = (keys: (PatchField)[]): Record<string, unknown> => Object.fromEntries(keys.map((k) => [k, changes[k]]));
       if (otherKeys.length) recordAudit(ctx, { action: 'ITEM_UPDATE', entityType: 'item', entityId: itemId, detail: { code: current.code, changes: pick(otherKeys) } });
       if (priceKeys.length) recordAudit(ctx, { action: 'PRICE_CHANGE', entityType: 'item', entityId: itemId, detail: { code: current.code, changes: pick(priceKeys) } });
     });
@@ -304,6 +319,19 @@ export class ItemService {
   listCategories(token: string): { id: number; name: string }[] {
     this.auth.authorize(token, 'inventory.view');
     return this.db.prepare('SELECT id, name FROM category ORDER BY name COLLATE NOCASE').all() as { id: number; name: string }[];
+  }
+
+  /**
+   * The id of the category with this name (any capitalisation): the existing one, or a new one created in the caller's transaction.
+   * Creating needs item.create, like createCategory; using an existing one needs nothing extra.
+   */
+  private ensureCategory(ctx: TxContext, name: string, token?: string): number {
+    const existing = ctx.db.prepare('SELECT id FROM category WHERE name = ? COLLATE NOCASE').get(name) as { id: number } | undefined;
+    if (existing) return existing.id;
+    if (token) this.auth.authorize(token, 'item.create');
+    const id = Number(ctx.db.prepare('INSERT INTO category (name) VALUES (?)').run(name).lastInsertRowid);
+    recordAudit(ctx, { action: 'ITEM_UPDATE', entityType: 'category', entityId: id, detail: { created: name } });
+    return id;
   }
 
   createCategory(token: string, name: string): number {

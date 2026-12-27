@@ -16,7 +16,10 @@ The installer is not code-signed yet, so Windows SmartScreen may say "Windows pr
 - Your data lives in `%APPDATA%\Blaze Billing\data\`. Uninstalling the program does NOT delete it. Back up regularly from the Backup screen.
 - Problems are written to `%APPDATA%\Blaze Billing\blaze.log`.
 
-## What version 0.5.1 contains
+## What version 0.5.2 contains
+- **Fixed: adding a product with a new category.** If the product was rejected (for example a mistake in the item code), the new category used to be created anyway but not shown, and saving again said "category already exists". Now the category is saved together with the product, in one step: if the product is rejected, no category is created, and if the category name already exists (in any capitalisation) the existing category is simply used.
+
+### Version 0.5.1
 - **Discounts are typed as a percentage** on sale and purchase bills; the program works out the amount, and bills and printouts show the amount.
 - **Invoice printing fixed.** Large figures no longer spill out of their column (column widths now fit the figures on the bill). The block with the bank details, terms, "Certified that the particulars given above are true and correct", the signatory, the common seal and the buyer's signature is now always at the **bottom of the page**, however short or long the bill is. A bill too long for one page continues on the next ("Page 1 of 2"), and the totals and the signature block are together at the bottom of the last page.
 
