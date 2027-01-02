@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { call, can, errText, type User } from './api';
-import { Err, Field, formatQty, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useLoad } from './ui';
+import { askText, Err, Field, formatQty, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useLoad } from './ui';
 
 interface Returnable {
   bill: { id: number; billNo: string; invoiceDate: string; customerName: string; outstandingPaise: number };
@@ -57,7 +57,7 @@ export function CreditNoteView({ id, user, onClose, onChanged }: { id: number; u
         {n.refundPaise > 0 && <p>Cash refunded to the customer: <b>Rs. {formatINR(n.refundPaise)}</b> ({n.refundMethod})</p>}
         <div className="actions"><PrintButtons id={n.id} onMsg={setMsg} />
           {n.status === 'ISSUED' && can(user, 'bill.cancel') && (
-            <button onClick={() => { const why = window.prompt('Why is this credit note being cancelled? (required)'); if (why) void run(async () => { await call('creditNotes.cancel', n.id, why); reload(); onChanged(); }); }}>Cancel this credit note</button>
+            <button onClick={() => void askText('Why is this credit note being cancelled?', { title: 'Cancel credit note', confirmLabel: 'Cancel the credit note' }).then((why) => { if (why) void run(async () => { await call('creditNotes.cancel', n.id, why); reload(); onChanged(); }); })}>Cancel this credit note</button>
           )}</div>
         <Msg m={msg} />
         {n.status === 'ISSUED' && <p className="muted">Cancelling takes the returned goods out of stock again and puts the amount back on the customer's account. If cash was refunded, the customer will owe it back.</p>}

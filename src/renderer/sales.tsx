@@ -5,7 +5,7 @@ import { displayDate } from '../shared/format';
 import { ApiError, call, can, errText, type User } from './api';
 import { CreditNotesList, CreditNoteView, ReturnForm } from './creditNotes';
 import { PartyForm } from './parties';
-import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useFields, useLoad, type ItemRow } from './ui';
+import { askText, Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useFields, useLoad, type ItemRow } from './ui';
 
 interface Settings { businessState: string | null; invoicePrefix: string | null; paymentMethods: string[] }
 interface Quote { itemId: number; code: string; description: string; uomLabel: string; currentRatePaise: number; availableQtyMilli: number; lastRatePaise: number | null; lastSoldOn: string | null; canEditRate: boolean }
@@ -277,7 +277,7 @@ function BillView({ id, user, onClose, onChanged, onEdit }: { id: number; user: 
           {b.status !== 'DRAFT' && <button className="primary" onClick={() => void call('print.invoicePrint', b.id).catch((e: unknown) => setMsg({ ok: false, text: errText(e) }))}>Print invoice</button>}
           <button onClick={() => void call<{ saved: boolean; path?: string }>('print.invoicePdf', b.id).then((r) => setMsg(r.saved ? { ok: true, text: `Saved: ${r.path ?? ''}` } : null), (e: unknown) => setMsg({ ok: false, text: errText(e) }))}>Save as PDF</button>
           {b.status === 'CONFIRMED' && can(user, 'creditnote.issue') && <button onClick={() => setReturning(true)}>Goods returned (credit note)</button>}
-          {b.status === 'CONFIRMED' && can(user, 'bill.cancel') && <button onClick={() => { const why = window.prompt('Why is this bill being cancelled? (required)'); if (why) void run(async () => { await call('sales.cancel', b.id, why); refresh(); }); }}>Cancel this bill</button>}
+          {b.status === 'CONFIRMED' && can(user, 'bill.cancel') && <button onClick={() => void askText('Why is this bill being cancelled?', { title: 'Cancel bill', confirmLabel: 'Cancel the bill' }).then((why) => { if (why) void run(async () => { await call('sales.cancel', b.id, why); refresh(); }); })}>Cancel this bill</button>}
         </div>
         <Msg m={msg} />
         {b.status === 'CONFIRMED' && <p className="muted">An issued bill is never edited. If the customer sent goods back, use "Goods returned". To correct a mistake, cancel the bill (payments and credit notes against it must be reversed or cancelled first) and issue a new one.</p>}

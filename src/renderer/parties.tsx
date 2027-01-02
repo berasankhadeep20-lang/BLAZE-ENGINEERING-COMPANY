@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { formatINR } from '../domain/money';
 import { call, can, errText, type User } from './api';
-import { Err, Field, Modal, Msg, Search, StateSelect, toPaise, todayLocal, useAction, useFields, useLoad, when } from './ui';
+import { askText, Err, Field, Modal, Msg, Search, StateSelect, toPaise, todayLocal, useAction, useFields, useLoad, when } from './ui';
 
 type Kind = 'customer' | 'supplier';
 interface Party { id: number; name: string; phone: string | null; email: string | null; address: string | null; state: string | null; gstin: string | null; gstinDisplay: string; notes: string | null; balancePaise: number; placeOfSupply?: string | null; approvalStatus?: string }
@@ -98,7 +98,7 @@ function PartyDetail({ kind, id, user, onClose, onChanged }: { kind: Kind; id: n
           <h2>Payments received</h2>
           <table className="tight" style={{ marginBottom: 14 }}><thead><tr><th>Receipt</th><th>Date</th><th>How</th><th>For bill</th><th className="r">Amount</th><th /></tr></thead><tbody>
             {pays.data.rows.map((p) => (<tr key={p.id}><td>{p.receiptNo}</td><td>{p.paidOn}</td><td>{p.method}</td><td>{p.allocations.map((a) => a.billNo).join(', ')}</td><td className="r">{formatINR(p.amountPaise)}</td>
-              <td>{p.reversed ? <span className="chip bad">reversed: {p.reversalReason}</span> : can(user, 'payment.reverse') && <button onClick={() => { const why = window.prompt('Why is this payment being reversed? (for example: cheque bounced)'); if (why) void run(async () => { await call('payments.reverse', p.id, why); reload(); pays.reload(); onChanged(); }); }}>Reverse</button>}</td></tr>))}
+              <td>{p.reversed ? <span className="chip bad">reversed: {p.reversalReason}</span> : can(user, 'payment.reverse') && <button onClick={() => void askText('Why is this payment being reversed? (for example: cheque bounced)', { title: 'Reverse payment', confirmLabel: 'Reverse the payment' }).then((why) => { if (why) void run(async () => { await call('payments.reverse', p.id, why); reload(); pays.reload(); onChanged(); }); })}>Reverse</button>}</td></tr>))}
           </tbody></table>
         </>)}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><h2>Account statement</h2>
@@ -143,7 +143,7 @@ export function Parties({ kind, user }: { kind: Kind; user: User }): ReactNode {
               {canEdit && <button onClick={() => setForm({ party: p })}>Edit</button>}{' '}
               {p.approvalStatus === 'PENDING' && can(user, 'customer.approve') && (<>
                 <button className="primary" onClick={() => void run(async () => { await call('customers.approve', p.id); reload(); })}>Approve</button>{' '}
-                <button onClick={() => { const why = window.prompt('Why is this customer being rejected?'); if (why) void run(async () => { await call('customers.reject', p.id, why); reload(); }); }}>Reject</button>
+                <button onClick={() => void askText('Why is this customer being rejected?', { title: 'Reject customer', confirmLabel: 'Reject' }).then((why) => { if (why) void run(async () => { await call('customers.reject', p.id, why); reload(); }); })}>Reject</button>
               </>)}
             </td></tr>
         ))}

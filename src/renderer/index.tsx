@@ -11,7 +11,7 @@ import { Restore } from './restore';
 import { Sales } from './sales';
 import { Settings } from './settings';
 import { Users } from './users';
-import { Err, Msg, useFields, useLoad } from './ui';
+import { AskHost, Err, Msg, useFields, useLoad } from './ui';
 
 interface AppState { firstRun: boolean; mode: 'REAL' | 'DEMO'; version: string; user: User | null }
 
@@ -266,6 +266,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }): Re
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <AskHost />
       {state.mode === 'DEMO' && <div className="demo">DEMO MODE: sample data only. Nothing here is real, and your real records are untouched.</div>}
       <div className="app" style={{ flex: 1, minHeight: 0 }}>
         <nav className="side">

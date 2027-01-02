@@ -3,7 +3,7 @@ import { discountFromPercentText, percentTextFromDiscount } from '../domain/disc
 import { formatINR } from '../domain/money';
 import { displayDate } from '../shared/format';
 import { call, can, errText, type User } from './api';
-import { Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useFields, useLoad, type ItemRow } from './ui';
+import { askText, Err, Field, formatQty, ItemPicker, Modal, Msg, rs, Search, toMilli, toPaise, todayLocal, useAction, useFields, useLoad, type ItemRow } from './ui';
 
 interface Settings { paymentMethods: string[] }
 interface PQuote { itemId: number; code: string; description: string; uomLabel: string; currentRatePaise: number; stockQtyMilli: number; lastRatePaise: number | null }
@@ -222,7 +222,7 @@ function PurchaseView({ id, user, onClose, onChanged }: { id: number; user: User
               refresh();
             })}>Record payment</button>
           </>)}
-          {b.status === 'CONFIRMED' && can(user, 'bill.cancel') && <button onClick={() => { const why = window.prompt('Why is this purchase being cancelled? (required)'); if (why) void run(async () => { await call('purchases.cancel', b.id, why); refresh(); }); }}>Cancel this purchase</button>}
+          {b.status === 'CONFIRMED' && can(user, 'bill.cancel') && <button onClick={() => void askText('Why is this purchase being cancelled?', { title: 'Cancel purchase', confirmLabel: 'Cancel the purchase' }).then((why) => { if (why) void run(async () => { await call('purchases.cancel', b.id, why); refresh(); }); })}>Cancel this purchase</button>}
         </div>
       </>)}
     </Modal>

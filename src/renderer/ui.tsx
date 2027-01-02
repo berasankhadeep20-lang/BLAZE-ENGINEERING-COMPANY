@@ -39,6 +39,47 @@ export function useFields<T extends Record<string, string>>(init: T): [T, (k: ke
   return [f, (k) => (e) => setF((cur) => ({ ...cur, [k]: e.target.value })), (v) => setF((cur) => ({ ...cur, ...v }))];
 }
 
+// ---- asking for a short text (a reason, a temporary password). The browser's prompt() box is NOT available in the desktop program, so this is the program's own dialog.
+interface AskRequest { title: string; label: string; confirmLabel: string; resolve: (text: string | null) => void }
+const ASK_EVENT = 'blaze:ask-text';
+
+/** Shows a dialog asking for some text. Resolves to what was typed, or null if it was cancelled. Needs <AskHost /> somewhere on screen. */
+export function askText(label: string, opts: { title?: string; confirmLabel?: string } = {}): Promise<string | null> {
+  return new Promise((resolve) => {
+    window.dispatchEvent(new CustomEvent<AskRequest>(ASK_EVENT, { detail: { title: opts.title ?? 'Please type', label, confirmLabel: opts.confirmLabel ?? 'OK', resolve } }));
+  });
+}
+
+export function AskHost(): ReactNode {
+  const [req, setReq] = useState<AskRequest | null>(null);
+  const [text, setText] = useState('');
+  useEffect(() => {
+    const onAsk = (e: Event): void => {
+      setText('');
+      setReq((prev) => {
+        prev?.resolve(null); // a new question replaces an unanswered one
+        return (e as CustomEvent<AskRequest>).detail;
+      });
+    };
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  }, []);
+  if (!req) return null;
+  const finish = (value: string | null): void => {
+    req.resolve(value);
+    setReq(null);
+  };
+  const ok = text.trim().length > 0;
+  return (
+    <Modal title={req.title} onClose={() => finish(null)}>
+      <Field label={req.label}>
+        <input autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok) finish(text.trim()); if (e.key === 'Escape') finish(null); }} />
+      </Field>
+      <div className="actions"><button className="primary" disabled={!ok} onClick={() => finish(text.trim())}>{req.confirmLabel}</button><button onClick={() => finish(null)}>Cancel</button></div>
+    </Modal>
+  );
+}
+
 export const Err = ({ text }: { text: string | null }): ReactNode => (text ? <div className="err">{text}</div> : null);
 export const Msg = ({ m }: { m: { ok: boolean; text: string } | null }): ReactNode => (m ? <div className={m.ok ? 'ok' : 'err'}>{m.text}</div> : null);
 

@@ -16,7 +16,11 @@ The installer is not code-signed yet, so Windows SmartScreen may say "Windows pr
 - Your data lives in `%APPDATA%\Blaze Billing\data\`. Uninstalling the program does NOT delete it. Back up regularly from the Backup screen.
 - Problems are written to `%APPDATA%\Blaze Billing\blaze.log`.
 
-## What version 0.5.2 contains
+## What version 0.5.3 contains
+- **Fixed: buttons that asked you to type a reason or a password did nothing.** This affected **Reset password** (Users and permissions), **Cancel this bill**, **Cancel this purchase**, **Cancel this credit note**, **Reverse** (a payment) and **Reject** (a customer). They used a box that the desktop program does not have. They now open the program's own dialog.
+- Accounts are never deleted (so the record of who did what always stays). To stop someone using the program, **Disable** the account.
+
+### Version 0.5.2
 - **Fixed: adding a product with a new category.** If the product was rejected (for example a mistake in the item code), the new category used to be created anyway but not shown, and saving again said "category already exists". Now the category is saved together with the product, in one step: if the product is rejected, no category is created, and if the category name already exists (in any capitalisation) the existing category is simply used.
 
 ### Version 0.5.1

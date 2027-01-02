@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { DEFAULT_EMPLOYEE_PERMISSIONS, PERMISSIONS, isGrantable, type Permission } from '../domain/permissions';
 import { call } from './api';
-import { Err, Field, Modal, useAction, useFields, useLoad } from './ui';
+import { askText, Err, Field, Modal, useAction, useFields, useLoad } from './ui';
 
 interface UserRow { id: number; username: string; displayName: string; role: 'OWNER' | 'EMPLOYEE'; isActive: boolean; mustChangePassword: boolean; permissions: string[] }
 const GRANTABLE = (Object.keys(PERMISSIONS) as Permission[]).filter(isGrantable);
@@ -68,7 +68,7 @@ export function Users(): ReactNode {
             <td>{!u.isActive ? <span className="chip bad">disabled</span> : u.mustChangePassword ? <span className="chip low">has not chosen a password yet</span> : <span className="chip good">active</span>}</td>
             <td style={{ whiteSpace: 'nowrap' }}>{u.role === 'EMPLOYEE' && (<>
               <button onClick={() => setEditing(u)}>What they may do</button>{' '}
-              <button onClick={() => { const pw = window.prompt(`Type a temporary password for ${u.displayName} (at least 8 characters). They will have to choose their own at their next sign-in.`); if (pw) void run(async () => { await call('users.resetPassword', u.id, pw); reload(); }); }}>Reset password</button>{' '}
+              <button onClick={() => void askText(`Type a temporary password for ${u.displayName} (at least 8 characters). They will have to choose their own at their next sign-in.`, { title: 'Reset password', confirmLabel: 'Set temporary password' }).then((pw) => { if (pw) void run(async () => { await call('users.resetPassword', u.id, pw); reload(); }); })}>Reset password</button>{' '}
               <button onClick={() => void run(async () => { await call('users.setActive', u.id, !u.isActive); reload(); })}>{u.isActive ? 'Disable' : 'Enable'}</button>
             </>)}</td></tr>
         ))}
